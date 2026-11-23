@@ -39,11 +39,28 @@ export const apiClient = {
     return response.data
   },
 
-  // Attack: fromTerritoryId, toTerritoryId — auth determines player
-  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string) {
+  // Attack: fromTerritoryId, toTerritoryId, optional attackerDiceCount — auth determines player
+  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, attackerDiceCount?: number) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/attack`, {
       fromTerritoryId,
       toTerritoryId,
+      ...(attackerDiceCount !== undefined ? { attackerDiceCount } : {}),
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
+  // Reset current turn to its starting snapshot (undo this turn's actions)
+  async resetTurn(gameId: string) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/reset-turn`, {
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
+  // Resign from the game (you become inactive; turn rotates past you)
+  async resign(gameId: string) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/resign`, {
       ...(devFid ? { farcasterFid: devFid } : {})
     })
     return response.data

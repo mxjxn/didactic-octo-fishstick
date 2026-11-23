@@ -17,6 +17,16 @@ export interface Player {
   isBot?: boolean
 }
 
+export interface AttackOutcome {
+  attackerDice: number[]
+  defenderDice: number[]
+  attackerLosses: number
+  defenderLosses: number
+  conquered: boolean
+  attackerDiceCount: number
+  defenderDiceCount: number
+}
+
 export interface GameState {
   id: string
   status: 'waiting' | 'active' | 'finished'
@@ -25,6 +35,11 @@ export interface GameState {
   territories: Territory[]
   phase: 'placement' | 'attack' | 'fortify'
   winner?: string
+  mapId?: string
+  turnExpiresAt?: string | null
+  turnNumber?: number
+  canResetTurn?: boolean
+  lastAttack?: AttackOutcome
 }
 
 export interface ActivityEntry {

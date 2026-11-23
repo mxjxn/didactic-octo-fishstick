@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { apiClient, LobbyGame } from '../services/api'
 import { GameState } from '../types'
 
@@ -5,14 +6,33 @@ interface WaitingRoomProps {
   game: LobbyGame
   fid: number
   onGameStarted: (game: GameState) => void
+  onGameUpdated?: (game: LobbyGame) => void
   onLeave: () => void
   onAddBot: (game: GameState) => void
 }
 
-export default function WaitingRoom({ game, fid, onGameStarted, onLeave, onAddBot }: WaitingRoomProps) {
+export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, onLeave, onAddBot }: WaitingRoomProps) {
   const isCreator = game.creatorFid === fid
   const canStart = isCreator && game.players.length >= 2
   const botCount = game.players.filter(p => p.isBot).length
+
+  // Poll while waiting: show joins live, jump into the game when the host starts it
+  useEffect(() => {
+    const id = setInterval(async () => {
+      try {
+        const fresh = await apiClient.getGame(game.id)
+        if (fresh.status !== 'waiting') {
+          onGameStarted(fresh)
+        } else if (onGameUpdated) {
+          onGameUpdated(fresh as LobbyGame)
+        }
+      } catch {
+        // retry next tick
+      }
+    }, 3000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game.id])
 
   const handleStart = async () => {
     try {

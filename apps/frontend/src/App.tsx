@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import './App.css'
 import MapRenderer from './components/MapRenderer'
 import PlayerInfo from './components/PlayerInfo'
@@ -7,7 +7,7 @@ import Lobby from './components/Lobby'
 import WaitingRoom from './components/WaitingRoom'
 import ArmyModal from './components/ArmyModal'
 // ArmyModal is used by handleFortifyConfirm — kept for phase 2
-import { GameState, ActivityEntry } from './types'
+import { GameState, ActivityEntry, AttackOutcome } from './types'
 import { apiClient, LobbyGame, setDevFid } from './services/api'
 import { CLASSIC_RISK_MAP } from './data/maps'
 
@@ -33,6 +33,26 @@ function App() {
   })
   const [feedEntries, setFeedEntries] = useState<ActivityEntry[]>([])
   const [placementArmies, setPlacementArmies] = useState(1)
+  const [attackDice, setAttackDice] = useState<number | null>(null) // null = max dice
+  const [lastBattle, setLastBattle] = useState<AttackOutcome | null>(null)
+  const battleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Poll game state while playing — keeps the board fresh when others take their turns
+  useEffect(() => {
+    if (view !== 'playing' || !gameState || gameState.status === 'finished') return
+    const gameId = gameState.id
+    const id = setInterval(async () => {
+      try {
+        const fresh = await apiClient.getGame(gameId)
+        setGameState(prev => (prev && JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh))
+        const feed = await apiClient.getFeed(gameId)
+        setFeedEntries(prev => (JSON.stringify(prev) === JSON.stringify(feed) ? prev : feed))
+      } catch {
+        // transient network errors are fine; next tick retries
+      }
+    }, 5000)
+    return () => clearInterval(id)
+  }, [view, gameState?.id, gameState?.status])
 
   // Fetch activity feed for current game
   const fetchFeed = async (gameId: string) => {
@@ -214,10 +234,16 @@ function App() {
       } else if (fromTerritory.neighbors.includes(territoryId)) {
         // Attack enemy adjacent territory
         try {
-          const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId)
+          const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId, attackDice ?? undefined)
           setGameState(updated)
+          if (updated.lastAttack) {
+            setLastBattle(updated.lastAttack)
+            if (battleTimer.current) clearTimeout(battleTimer.current)
+            battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
+          }
           fetchFeed(gameState.id)
           setSelectedTerritory(null)
+          setAttackDice(null)
         } catch (err) {
           console.error('Attack failed:', err)
         }
@@ -288,6 +314,34 @@ function App() {
     }
   }
 
+  const handleResetTurn = async () => {
+    if (!gameState) return
+    if (!window.confirm('Reset turn? This undoes everything you did this turn.')) return
+    try {
+      const updated = await apiClient.resetTurn(gameState.id)
+      setGameState(updated)
+      setSelectedTerritory(null)
+      setAttackDice(null)
+      setLastBattle(null)
+      fetchFeed(gameState.id)
+    } catch (error) {
+      console.error('Reset turn failed:', error)
+    }
+  }
+
+  const handleResign = async () => {
+    if (!gameState) return
+    if (!window.confirm('Resign from this game? Your territories stay but turns skip you.')) return
+    try {
+      const updated = await apiClient.resign(gameState.id)
+      setGameState(updated)
+      setSelectedTerritory(null)
+      fetchFeed(gameState.id)
+    } catch (error) {
+      console.error('Resign failed:', error)
+    }
+  }
+
   const handleEnableNotifications = async () => {
     try {
       const mod = await import('@farcaster/miniapp-sdk')
@@ -322,6 +376,10 @@ function App() {
     setLobbyGame({ ...lobbyGame!, ...game } as LobbyGame)
   }
 
+  const handleGameUpdated = (game: LobbyGame) => {
+    setLobbyGame(prev => (prev ? { ...prev, ...game } : game))
+  }
+
   // Waiting room / lobby
   if (view === 'waiting' && lobbyGame) {
     return (
@@ -329,6 +387,7 @@ function App() {
         game={lobbyGame}
         fid={context?.user?.fid || 0}
         onGameStarted={handleGameStarted}
+        onGameUpdated={handleGameUpdated}
         onLeave={handleLeave}
         onAddBot={handleAddBot}
       />
@@ -340,6 +399,24 @@ function App() {
     const currentPlayer = getCurrentPlayer()
     const isYourTurn = currentPlayer?.id === gameState.currentPlayerId
     const activePlayer = gameState.players.find(p => p.id === gameState.currentPlayerId)
+    const winner = gameState.winner ? gameState.players.find(p => p.id === gameState.winner) : null
+    const youAreEliminated = currentPlayer && currentPlayer.isActive === false && gameState.status === 'active'
+
+    // Game over screen
+    if (gameState.status === 'finished') {
+      return (
+        <div className="game-over">
+          <h1>🏆 {winner?.username || 'Nobody'} wins!</h1>
+          <p className="game-over-sub">{gameState.players.length} players · {gameState.turnNumber ?? 0} turns</p>
+          <button className="lobby-btn primary" onClick={handleLeave}>Back to lobby</button>
+        </div>
+      )
+    }
+
+    // Max dice for the selected attacker (for the dice chooser)
+    const selTerr = selectedTerritory ? gameState.territories.find(t => t.id === selectedTerritory) : null
+    const maxDiceForSelection = selTerr ? Math.min(3, selTerr.armies - 1) : 0
+    const selBordersEnemy = selTerr ? gameState.territories.some(t => t.ownerId !== currentPlayer?.id && selTerr.neighbors.includes(t.id)) : false
 
     return (
       <div className="app">
@@ -347,7 +424,12 @@ function App() {
           player={activePlayer}
           gameState={gameState}
           isYourTurn={!!isYourTurn}
+          turnExpiresAt={gameState.turnExpiresAt || null}
         />
+
+        {youAreEliminated && (
+          <div className="eliminated-banner">💀 You were eliminated — spectating</div>
+        )}
 
         <MapRenderer
           mapDef={CLASSIC_RISK_MAP}
@@ -360,7 +442,19 @@ function App() {
           yourPlayerId={currentPlayer?.id}
         />
 
-        {isYourTurn && (
+        {lastBattle && (
+          <div className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}>
+            <span className="battle-dice">
+              ⚔️ [{lastBattle.attackerDice.join(',')}] vs [{lastBattle.defenderDice.join(',')}]
+            </span>
+            <span className="battle-losses">
+              −{lastBattle.attackerLosses} / −{lastBattle.defenderLosses}
+            </span>
+            <span className="battle-result">{lastBattle.conquered ? 'CONQUERED' : 'repelled'}</span>
+          </div>
+        )}
+
+        {isYourTurn && !youAreEliminated && (
         <div className="actions">
         {/* Placement: slider + Place button */}
         {gameState.phase === 'placement' && currentPlayer && (
@@ -392,16 +486,47 @@ function App() {
           </>
         )}
             {gameState.phase === 'attack' && (
-              <button onClick={handleAdvancePhase}>End Attack</button>
+              <>
+                {selectedTerritory && selBordersEnemy && maxDiceForSelection > 1 && (
+                  <div className="dice-choice">
+                    <span className="dice-label">Dice:</span>
+                    {Array.from({ length: maxDiceForSelection }, (_, i) => i + 1).map(n => (
+                      <button
+                        key={n}
+                        className={`dice-btn ${attackDice === n ? 'active' : ''}`}
+                        onClick={() => setAttackDice(n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                    <button
+                      className={`dice-btn ${attackDice === null ? 'active' : ''}`}
+                      onClick={() => setAttackDice(null)}
+                    >
+                      max
+                    </button>
+                  </div>
+                )}
+                <button onClick={handleAdvancePhase}>End Attack</button>
+              </>
             )}
             {gameState.phase === 'fortify' && (
               <button onClick={handleEndTurn}>End Turn</button>
+            )}
+            {gameState.canResetTurn && (
+              <button className="reset-btn" onClick={handleResetTurn}>↩️ Reset Turn</button>
             )}
             {!notificationsEnabled && (
               <button className="notify-btn" onClick={handleEnableNotifications}>
                 🔔
               </button>
             )}
+          </div>
+        )}
+
+        {currentPlayer && gameState.status === 'active' && (
+          <div className="secondary-actions">
+            <button className="resign-btn" onClick={handleResign}>🏳️ Resign</button>
           </div>
         )}
 
