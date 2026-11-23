@@ -13,6 +13,8 @@ export interface Player {
   username: string
   color: string
   armiesToPlace: number
+  isActive?: boolean
+  isBot?: boolean
 }
 
 export interface GameState {
@@ -25,9 +27,14 @@ export interface GameState {
   winner?: string
 }
 
-export interface AttackResult {
-  success: boolean
-  attackerLosses: number
-  defenderLosses: number
-  conquered: boolean
+export interface ActivityEntry {
+  id: string
+  playerId: string
+  username: string
+  moveType: string
+  fromTerritory?: string
+  toTerritory?: string
+  armies?: number
+  detail?: string
+  createdAt: string
 }

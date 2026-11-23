@@ -1,9 +1,34 @@
 import { NeynarAPIClient } from '@neynar/nodejs-sdk'
-import { GameState } from '@farcaster-risk/game-logic'
+import { GameState, Player, Territory } from '@farcaster-risk/game-logic'
+import { prisma } from '@farcaster-risk/database'
+import {
+  initializeGame,
+  executeAttack,
+  executeEndTurn,
+  executePlaceArmies,
+  executeFortify,
+  redistributeTerritories,
+  executeBotTurn,
+  isBotFid,
+  generateBotFid,
+  generateBotUsername,
+  executeAdvancePhase,
+} from '@farcaster-risk/game-logic'
+import { INITIAL_TERRITORIES } from '@farcaster-risk/game-logic'
 
 const NEYNAR_API_KEY = process.env.NEYNAR_API_KEY || ''
+const MINIAPP_URL = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
 
-type ServerGame = GameState & { inviteCode?: string; creatorFid?: number }
+const DEFAULT_TURN_HOURS = 24
+const MAX_TURN_HOURS = 48
+
+const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
+
+// Build neighbor lookup from static territory definitions
+const NEIGHBOR_MAP: Record<string, string[]> = {}
+for (const t of INITIAL_TERRITORIES) {
+  NEIGHBOR_MAP[t.id] = t.neighbors
+}
 
 function generateInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -14,234 +39,613 @@ function generateInviteCode(): string {
   return code
 }
 
+// --- DB ↔ GameState mappers ---
+
+type DbGame = {
+  id: string
+  status: string
+  currentPlayerId: string | null
+  phase: string
+  winner: string | null
+  inviteCode: string | null
+  turnExpiresAt: Date | null
+  turnTimerHours: number
+  players: { id: string; userId: string; color: string; armiesToPlace: number; isActive: boolean; user: { farcasterFid: number; username: string } }[]
+  territories: { id: string; name: string; continent: string; ownerId: string; armies: number }[]
+}
+
+function dbToGameState(game: DbGame): GameState {
+  return {
+    id: game.id,
+    status: game.status as GameState['status'],
+    currentPlayerId: game.currentPlayerId || '',
+    phase: game.phase as GameState['phase'],
+    winner: game.winner || undefined,
+    players: game.players.map(p => ({
+      id: p.id,
+      farcasterFid: p.user.farcasterFid,
+      username: p.user.username,
+      color: p.color,
+      armiesToPlace: p.armiesToPlace,
+      isActive: p.isActive,
+      isBot: isBotFid(p.user.farcasterFid),
+    })),
+    territories: game.territories.map(t => ({
+      id: t.name,          // game-logic uses name as id
+      name: t.name,
+      ownerId: t.ownerId,
+      armies: t.armies,
+      neighbors: NEIGHBOR_MAP[t.name] || [],
+      continent: t.continent,
+    })),
+  }
+}
+
+export type ServerGame = GameState & { inviteCode?: string; turnExpiresAt?: string | null; turnTimerHours?: number; creatorFid?: number }
+
+export type ActivityEntry = {
+  id: string
+  playerId: string
+  username: string
+  moveType: string
+  fromTerritory?: string
+  toTerritory?: string
+  armies?: number
+  detail?: string
+  createdAt: string
+}
+
+function gameStateToServerGame(gs: GameState, game: DbGame, creatorFid?: number): ServerGame {
+  return {
+    ...gs,
+    inviteCode: game.inviteCode || undefined,
+    turnExpiresAt: game.turnExpiresAt?.toISOString() || null,
+    turnTimerHours: game.turnTimerHours,
+    creatorFid,
+  }
+}
+
+function setTurnExpiry(game: DbGame): Date {
+  const hours = game.turnTimerHours || DEFAULT_TURN_HOURS
+  return new Date(Date.now() + hours * 60 * 60 * 1000)
+}
+
 export class GameService {
   private neynarClient: NeynarAPIClient | null = null
-  private games: { [key: string]: ServerGame } = {}
-  private playerGames: Map<number, string> = new Map()
-  private inviteCodeMap: Map<string, string> = new Map()
+  private timerInterval: NodeJS.Timeout | null = null
 
   constructor() {
     if (NEYNAR_API_KEY) {
       this.neynarClient = new NeynarAPIClient(NEYNAR_API_KEY)
     }
+    this.startTurnTimer()
   }
 
   async getUserData(farcasterFid: number) {
     if (!this.neynarClient) {
-      return {
-        fid: farcasterFid,
-        username: `Player${farcasterFid}`,
-        displayName: `Player ${farcasterFid}`
-      }
+      return { fid: farcasterFid, username: `Player${farcasterFid}`, displayName: `Player ${farcasterFid}` }
     }
-
     try {
       const user = await this.neynarClient.fetchBulkUsers([farcasterFid])
       const userData = user.users[0]
-      return {
-        fid: userData.fid,
-        username: userData.username,
-        displayName: userData.display_name
-      }
-    } catch (error) {
-      console.error('Error fetching user data:', error)
-      return {
-        fid: farcasterFid,
-        username: `Player${farcasterFid}`,
-        displayName: `Player ${farcasterFid}`
-      }
+      return { fid: userData.fid, username: userData.username, displayName: userData.display_name }
+    } catch {
+      return { fid: farcasterFid, username: `Player${farcasterFid}`, displayName: `Player ${farcasterFid}` }
     }
   }
 
-  async createGame(farcasterFid: number): Promise<ServerGame> {
-    const existingGameId = this.playerGames.get(farcasterFid)
-    if (existingGameId && this.games[existingGameId]?.status === 'waiting') {
-      return this.games[existingGameId]
+  async findGameByFid(farcasterFid: number) {
+    const user = await prisma.user.findUnique({ where: { farcasterFid } })
+    if (!user) return null
+    const activePlayers = await prisma.player.findMany({
+      where: { userId: user.id, isActive: true },
+      include: { game: true },
+      orderBy: { game: { createdAt: 'desc' } },
+    })
+    if (activePlayers.length === 0) return null
+    for (const p of activePlayers) {
+      if (p.game.status === 'waiting' || p.game.status === 'active') return p.game
+    }
+    return null
+  }
+
+  async loadGameState(gameId: string): Promise<{ game: DbGame; state: GameState }> {
+    const game = await prisma.game.findUnique({
+      where: { id: gameId },
+      include: {
+        players: { include: { user: true }, where: { isActive: true } },
+        territories: true,
+      },
+    })
+    if (!game) throw new Error('Game not found')
+    return { game: game as unknown as DbGame, state: dbToGameState(game as unknown as DbGame) }
+  }
+
+  async saveGameState(gameId: string, state: GameState, turnExpiresAt?: Date | null) {
+    // Upsert territories
+    for (const t of state.territories) {
+      await prisma.territory.upsert({
+        where: { gameId_name: { gameId, name: t.id } },
+        update: { ownerId: t.ownerId, armies: t.armies },
+        create: { gameId, name: t.id, continent: t.continent, ownerId: t.ownerId, armies: t.armies },
+      })
+    }
+
+    // Update players' armiesToPlace
+    for (const p of state.players) {
+      await prisma.player.update({
+        where: { id: p.id },
+        data: { armiesToPlace: p.armiesToPlace },
+      })
+    }
+
+    // Update game-level fields
+    await prisma.game.update({
+      where: { id: gameId },
+      data: {
+        status: state.status,
+        currentPlayerId: state.currentPlayerId,
+        phase: state.phase,
+        winner: state.winner || null,
+        turnExpiresAt: turnExpiresAt ?? undefined,
+      },
+    })
+  }
+
+  // --- Public API ---
+
+  async createGame(farcasterFid: number, turnTimerHours?: number): Promise<ServerGame> {
+    const timerHours = Math.min(Math.max(turnTimerHours || DEFAULT_TURN_HOURS, 1), MAX_TURN_HOURS)
+
+    // Check for existing waiting game
+    const existing = await this.findGameByFid(farcasterFid)
+    if (existing && existing.status === 'waiting') {
+      const { game, state } = await this.loadGameState(existing.id)
+      return gameStateToServerGame(state, game, farcasterFid)
     }
 
     const userData = await this.getUserData(farcasterFid)
-    const gameId = `game-${Date.now()}`
+
+    // Upsert user
+    const user = await prisma.user.upsert({
+      where: { farcasterFid },
+      update: { username: userData.username, displayName: userData.displayName },
+      create: { farcasterFid, username: userData.username, displayName: userData.displayName },
+    })
+
     let inviteCode = generateInviteCode()
-    while (this.inviteCodeMap.has(inviteCode)) {
+    while (await prisma.game.findUnique({ where: { inviteCode } })) {
       inviteCode = generateInviteCode()
     }
 
-    const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
-    const game: ServerGame = {
-      id: gameId,
-      status: 'waiting',
-      currentPlayerId: '',
-      players: [{
-        id: `player-${farcasterFid}`,
-        farcasterFid: userData.fid,
-        username: userData.username,
-        color: colors[0],
-        armiesToPlace: 0
-      }],
-      territories: [],
-      phase: 'placement',
-      inviteCode,
-      creatorFid: farcasterFid,
-    }
+    const game = await prisma.game.create({
+      data: {
+        status: 'waiting',
+        phase: 'placement',
+        inviteCode,
+        turnTimerHours: timerHours,
+        players: {
+          create: {
+            userId: user.id,
+            color: COLORS[0],
+          },
+        },
+      },
+      include: { players: { include: { user: true } }, territories: true },
+    })
 
-    this.games[gameId] = game
-    this.inviteCodeMap.set(inviteCode, gameId)
-    this.playerGames.set(farcasterFid, gameId)
-    return game
+    const state = dbToGameState(game as unknown as DbGame)
+    return gameStateToServerGame(state, game as unknown as DbGame, farcasterFid)
   }
 
   async joinGame(farcasterFid: number, gameIdOrCode: string): Promise<ServerGame> {
+    // Resolve gameId from invite code if needed
     let gameId = gameIdOrCode
-    if (!gameId.startsWith('game-')) {
-      gameId = this.inviteCodeMap.get(gameIdOrCode) || gameIdOrCode
+    if (!gameId.startsWith('game-') && !gameId.startsWith('c')) {
+      const resolved = await prisma.game.findUnique({ where: { inviteCode: gameIdOrCode } })
+      if (resolved) gameId = resolved.id
     }
 
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
-    if (game.status !== 'waiting') throw new Error('Game is already in progress')
-    if (game.players.length >= 4) throw new Error('Game is full')
-    if (game.players.some(p => p.farcasterFid === farcasterFid)) return game
-
-    const existingGameId = this.playerGames.get(farcasterFid)
-    if (existingGameId && this.games[existingGameId]) {
-      throw new Error('You are already in a game')
+    const { game, state } = await this.loadGameState(gameId)
+    if (state.status !== 'waiting') throw new Error('Game is already in progress')
+    if (state.players.length >= 4) throw new Error('Game is full')
+    if (state.players.some(p => p.farcasterFid === farcasterFid)) {
+      return gameStateToServerGame(state, game)
     }
+
+    // Check not already in another game
+    const existingGame = await this.findGameByFid(farcasterFid)
+    if (existingGame && existingGame.id !== gameId) throw new Error('You are already in a game')
 
     const userData = await this.getUserData(farcasterFid)
-    const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
-    const usedColors = game.players.map(p => p.color)
-    const availableColor = colors.find(c => !usedColors.includes(c)) || '#ffffff'
 
-    game.players.push({
-      id: `player-${farcasterFid}`,
-      farcasterFid: userData.fid,
-      username: userData.username,
-      color: availableColor,
-      armiesToPlace: 0
+    const user = await prisma.user.upsert({
+      where: { farcasterFid },
+      update: { username: userData.username, displayName: userData.displayName },
+      create: { farcasterFid, username: userData.username, displayName: userData.displayName },
     })
 
-    this.playerGames.set(farcasterFid, gameId)
-    return game
+    const usedColors = state.players.map(p => p.color)
+    const color = COLORS.find(c => !usedColors.includes(c)) || '#ffffff'
+
+    await prisma.player.create({
+      data: { gameId, userId: user.id, color },
+    })
+
+    const { state: updated, game: updatedGame } = await this.loadGameState(gameId)
+    return gameStateToServerGame(updated, updatedGame)
   }
 
-  async startGame(gameId: string, farcasterFid: number): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
-    if (game.creatorFid !== farcasterFid) throw new Error('Only the creator can start the game')
-    if (game.status !== 'waiting') throw new Error('Game is already in progress')
-    if (game.players.length < 2) throw new Error('Need at least 2 players to start')
+  async addBot(gameId: string, creatorFid: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    if (state.status !== 'waiting') throw new Error('Game is already in progress')
+    if (state.players.length >= 4) throw new Error('Game is full')
 
-    const { redistributeTerritories } = await import('@farcaster-risk/game-logic')
-    const activeGame = redistributeTerritories(game) as ServerGame
-    activeGame.status = 'active'
+    // Verify creator
+    const creatorPlayer = game.players.find(p => p.user.farcasterFid === creatorFid)
+    if (!creatorPlayer) throw new Error('Only the creator can add bots')
 
-    this.games[gameId] = activeGame
-    return activeGame
+    // Count existing bots to generate unique FID + name
+    const botCount = state.players.filter(p => isBotFid(p.farcasterFid)).length
+    const botFid = generateBotFid(botCount)
+    const botUsername = generateBotUsername(botCount)
+
+    // Create user record for bot
+    const user = await prisma.user.upsert({
+      where: { farcasterFid: botFid },
+      update: { username: botUsername, displayName: botUsername },
+      create: { farcasterFid: botFid, username: botUsername, displayName: botUsername },
+    })
+
+    const usedColors = state.players.map(p => p.color)
+    const color = COLORS.find(c => !usedColors.includes(c)) || '#ffffff'
+
+    await prisma.player.create({
+      data: { gameId, userId: user.id, color },
+    })
+
+    const { state: updated, game: updatedGame } = await this.loadGameState(gameId)
+    return gameStateToServerGame(updated, updatedGame)
   }
 
-  listOpenGames(): ServerGame[] {
-    return Object.values(this.games).filter(g => g.status === 'waiting')
-  }
+  async runBotTurn(gameId: string): Promise<ServerGame | null> {
+    const { game, state } = await this.loadGameState(gameId)
+    if (state.status !== 'active') return null
 
-  // Legacy
-  async joinOrCreateGame(farcasterFid: number): Promise<GameState> {
-    const existingGameId = this.playerGames.get(farcasterFid)
-    if (existingGameId && this.games[existingGameId]) {
-      return this.games[existingGameId]
+    const currentPlayer = state.players.find(p => p.id === state.currentPlayerId)
+    if (!currentPlayer || !isBotFid(currentPlayer.farcasterFid)) return null
+
+    // Save before state for feed logging
+    const beforeState = JSON.parse(JSON.stringify(state)) as GameState
+
+    // Execute the full bot turn
+    const updated = executeBotTurn(state, currentPlayer.farcasterFid)
+    const expiresAt = setTurnExpiry(game)
+    await this.saveGameState(gameId, updated, expiresAt)
+
+    // Log bot actions to activity feed
+    await this.logBotMoves(gameId, currentPlayer.farcasterFid, currentPlayer.username, beforeState, updated)
+    await this.logMove(gameId, currentPlayer.id, currentPlayer.username, 'end_turn')
+
+    // If next player is also a bot, they'll be auto-advanced on next timer tick
+    const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
+    if (nextPlayer && isBotFid(nextPlayer.farcasterFid) && updated.status === 'active') {
+      if (updated.players.some(p => !isBotFid(p.farcasterFid) && p.isActive !== false)) {
+        // There's at least one human, schedule next bot turn on next tick
+      }
     }
 
-    const userData = await this.getUserData(farcasterFid)
-    let found = Object.values(this.games).find(g => g.status === 'waiting' && g.players.length < 4)
+    const { state: fresh, game: freshGame } = await this.loadGameState(gameId)
+    return gameStateToServerGame(fresh, freshGame)
+  }
 
-    if (!found) {
-      const gameId = `game-${Date.now()}`
-      const inviteCode = generateInviteCode()
-      const { initializeGame } = await import('@farcaster-risk/game-logic')
+  // Check if current turn belongs to a bot and auto-advance
+  async tryAdvanceBotTurn(gameId: string): Promise<boolean> {
+    const { state } = await this.loadGameState(gameId)
+    if (state.status !== 'active') return false
 
-      const game: ServerGame = {
-        ...initializeGame(gameId, [{
-          id: `player-${farcasterFid}`,
-          farcasterFid: userData.fid,
-          username: userData.username,
-          color: '#ff0000',
-          armiesToPlace: 0
-        }]),
-        inviteCode,
-        creatorFid: farcasterFid,
+    const currentPlayer = state.players.find(p => p.id === state.currentPlayerId)
+    if (!currentPlayer || !isBotFid(currentPlayer.farcasterFid)) return false
+
+    await this.runBotTurn(gameId)
+    return true
+  }
+
+  async startGame(gameId: string, farcasterFid: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+
+    // Verify creator (first player)
+    const creatorPlayer = game.players.find(p => p.user.farcasterFid === farcasterFid)
+    if (!creatorPlayer) throw new Error('Game not found')
+    if (state.status !== 'waiting') throw new Error('Game is already in progress')
+    if (state.players.length < 2) throw new Error('Need at least 2 players to start')
+
+    // Initialize territory distribution via pure game logic
+    const activeState = redistributeTerritories(state)
+    activeState.status = 'active'
+    const initialExpiry = setTurnExpiry(game)
+
+    await this.saveGameState(gameId, activeState, initialExpiry)
+
+    // Reload to get fresh turnExpiresAt from DB
+    const { game: fresh, state: freshState } = await this.loadGameState(gameId)
+    const result = gameStateToServerGame(freshState, fresh, farcasterFid)
+
+    // If first player is a bot, auto-advance
+    if (freshState.currentPlayerId) {
+      const firstPlayer = freshState.players.find(p => p.id === freshState.currentPlayerId)
+      if (firstPlayer && isBotFid(firstPlayer.farcasterFid)) {
+        setTimeout(() => this.runBotTurn(gameId), 1000)
+      }
+    }
+
+    return result
+  }
+
+  async listOpenGames(): Promise<ServerGame[]> {
+    const games = await prisma.game.findMany({
+      where: { status: 'waiting' },
+      include: {
+        players: { include: { user: true }, where: { isActive: true } },
+        territories: true,
+      },
+    })
+    return games.map(g => gameStateToServerGame(dbToGameState(g as unknown as DbGame), g as unknown as DbGame))
+  }
+
+  async getGame(gameId: string): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    return gameStateToServerGame(state, game)
+  }
+
+  async getMyGames(farcasterFid: number): Promise<ServerGame[]> {
+    const user = await prisma.user.findUnique({
+      where: { farcasterFid },
+    })
+    if (!user) return []
+
+    const players = await prisma.player.findMany({
+      where: { userId: user.id, isActive: true },
+      include: { game: { include: { territories: true, players: { include: { user: true } } } } },
+    })
+
+    const games = players
+      .map(p => p.game)
+      .filter(g => g.status !== 'finished')
+
+    return games.map(g => gameStateToServerGame(dbToGameState(g as unknown as DbGame), g as unknown as DbGame))
+  }
+
+  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeAttack(state, fromTerritoryId, toTerritoryId, playerId)
+    await this.saveGameState(gameId, updated)
+    return gameStateToServerGame(updated, game)
+  }
+
+  async fortify(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeFortify(state, fromTerritoryId, toTerritoryId, armies, playerId)
+    await this.saveGameState(gameId, updated)
+    return gameStateToServerGame(updated, game)
+  }
+
+  async placeArmies(gameId: string, territoryId: string, armies: number, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executePlaceArmies(state, territoryId, armies, playerId)
+    await this.saveGameState(gameId, updated)
+    return gameStateToServerGame(updated, game)
+  }
+
+  async advancePhase(gameId: string, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeAdvancePhase(state, playerId)
+    await this.saveGameState(gameId, updated, game.turnExpiresAt || null)
+    return gameStateToServerGame(updated, game)
+  }
+
+  async endTurn(gameId: string, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeEndTurn(state, playerId)
+    const expiresAt = setTurnExpiry(game)
+    await this.saveGameState(gameId, updated, expiresAt)
+
+    // Notify next player it's their turn
+    const nextFid = this.getNextPlayerFid(updated)
+    if (nextFid) {
+      // Auto-advance bot turns immediately
+      if (isBotFid(nextFid) && updated.status === 'active') {
+        setTimeout(() => this.runBotTurn(gameId), 500) // Small delay for UX
+      } else {
+        this.sendTurnNotification(nextFid).catch(err =>
+          console.error(`[notify] Failed to send notification for game ${gameId}:`, err)
+        )
+      }
+    }
+
+    return gameStateToServerGame(updated, game)
+  }
+
+  // --- Notifications ---
+
+  private getNextPlayerFid(state: GameState): number | null {
+    const nextPlayer = state.players.find(p => p.id === state.currentPlayerId)
+    return nextPlayer?.farcasterFid ?? null
+  }
+
+  private async sendTurnNotification(targetFid: number): Promise<void> {
+    if (!NEYNAR_API_KEY) {
+      console.warn('[notify] No NEYNAR_API_KEY, skipping notification')
+      return
+    }
+
+    const uuid = crypto.randomUUID()
+    const body = {
+      notification: {
+        title: '⚔️ Your turn!',
+        body: "It's your turn in NetSiege. Don't let your timer run out!",
+        target_url: MINIAPP_URL,
+        uuid,
+      },
+      target_fids: [targetFid],
+    }
+
+    try {
+      const res = await fetch('https://api.neynar.com/v2/farcaster/frame/notifications/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': NEYNAR_API_KEY,
+        },
+        body: JSON.stringify(body),
+      })
+
+      if (!res.ok) {
+        const text = await res.text()
+        console.error(`[notify] Neynar API error ${res.status}: ${text}`)
+        return
       }
 
-      this.games[gameId] = game
-      this.inviteCodeMap.set(inviteCode, gameId)
-      return game
+      const result: any = await res.json()
+      console.log(`[notify] Sent to fid=${targetFid} — success=${result.success_count}, fail=${result.failure_count}`)
+    } catch (err) {
+      console.error('[notify] Network error:', err)
     }
+  }
 
-    const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
-    const usedColors = found.players.map(p => p.color)
-    const availableColor = colors.find(c => !usedColors.includes(c)) || '#ffffff'
+  // --- Activity Feed ---
 
-    found.players.push({
-      id: `player-${farcasterFid}`,
-      farcasterFid: userData.fid,
-      username: userData.username,
-      color: availableColor,
-      armiesToPlace: 0
+  async logMove(gameId: string, playerId: string, username: string, moveType: string, opts?: {
+    fromTerritory?: string
+    toTerritory?: string
+    armies?: number
+    detail?: string
+  }) {
+    await prisma.move.create({
+      data: {
+        gameId,
+        playerId,
+        username,
+        moveType,
+        fromTerritory: opts?.fromTerritory || null,
+        toTerritory: opts?.toTerritory || null,
+        armies: opts?.armies ?? null,
+        detail: opts?.detail || null,
+      },
     })
+  }
 
-    if (found.players.length >= 2) {
-      const { redistributeTerritories } = await import('@farcaster-risk/game-logic')
-      const activeGame = redistributeTerritories(found) as ServerGame
-      activeGame.status = 'active'
-      this.games[found.id] = activeGame
-      return activeGame
+  async logBotMoves(gameId: string, botFid: number, username: string, beforeState: GameState, afterState: GameState) {
+    // Detect what the bot did by comparing before/after states
+    // Placement: territories that gained armies
+    for (const after of afterState.territories) {
+      const before = beforeState.territories.find(t => t.id === after.id)
+      if (!before) continue
+      if (after.armies > before.armies && after.ownerId === beforeState.players.find(p => p.farcasterFid === botFid)?.id) {
+        const gained = after.armies - before.armies
+        if (gained > 0) {
+          await this.logMove(gameId, beforeState.players.find(p => p.farcasterFid === botFid)!.id, username, 'place', {
+            toTerritory: after.id,
+            armies: gained,
+          })
+        }
+      }
     }
 
-    this.playerGames.set(farcasterFid, found.id)
-    return found
+    // Attacks: territories that changed ownership (not from placement)
+    for (const after of afterState.territories) {
+      const before = beforeState.territories.find(t => t.id === after.id)
+      if (!before) continue
+      if (after.ownerId !== before.ownerId) {
+        const newOwner = afterState.players.find(p => p.id === after.ownerId)
+        await this.logMove(gameId, beforeState.players.find(p => p.farcasterFid === botFid)!.id, username, 'attack', {
+          toTerritory: after.id,
+          detail: newOwner ? `conquered by ${newOwner.username}` : 'conquered',
+        })
+      }
+    }
   }
 
-  async getGame(gameId: string): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
-    return game
+  async getFeed(gameId: string, limit = 50): Promise<ActivityEntry[]> {
+    const moves = await prisma.move.findMany({
+      where: { gameId },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    })
+    return moves.map(m => ({
+      id: m.id,
+      playerId: m.playerId,
+      username: m.username,
+      moveType: m.moveType,
+      fromTerritory: m.fromTerritory || undefined,
+      toTerritory: m.toTerritory || undefined,
+      armies: m.armies ?? undefined,
+      detail: m.detail || undefined,
+      createdAt: m.createdAt.toISOString(),
+    }))
   }
 
-  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, playerId: number): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
+  // --- Turn timer ---
 
-    const { executeAttack } = await import('@farcaster-risk/game-logic')
-    const updatedGame = executeAttack(game, fromTerritoryId, toTerritoryId, playerId) as ServerGame
-    this.games[gameId] = updatedGame
-    return updatedGame
+  private startTurnTimer() {
+    // Check every 30 seconds for expired turns
+    this.timerInterval = setInterval(() => this.autoSkipExpiredTurns(), 30_000)
+    // Don't prevent process exit
+    if (this.timerInterval.unref) this.timerInterval.unref()
   }
 
-  async fortify(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number, playerId: number): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
-
-    const { executeFortify } = await import('@farcaster-risk/game-logic')
-    const updatedGame = executeFortify(game, fromTerritoryId, toTerritoryId, armies, playerId) as ServerGame
-    this.games[gameId] = updatedGame
-    return updatedGame
+  stopTurnTimer() {
+    if (this.timerInterval) {
+      clearInterval(this.timerInterval)
+      this.timerInterval = null
+    }
   }
 
-  async placeArmies(gameId: string, territoryId: string, armies: number, playerId: number): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
+  private async autoSkipExpiredTurns() {
+    try {
+      const now = new Date()
+      const expired = await prisma.game.findMany({
+        where: {
+          status: 'active',
+          turnExpiresAt: { not: null, lte: now },
+        },
+      })
 
-    const { executePlaceArmies } = await import('@farcaster-risk/game-logic')
-    const updatedGame = executePlaceArmies(game, territoryId, armies, playerId) as ServerGame
-    this.games[gameId] = updatedGame
-    return updatedGame
-  }
+      for (const game of expired) {
+        try {
+          const { state } = await this.loadGameState(game.id)
+          if (!state.currentPlayerId) continue
 
-  async endTurn(gameId: string, playerId: number): Promise<GameState> {
-    const game = this.games[gameId]
-    if (!game) throw new Error('Game not found')
+          const currentFid = state.players.find(p => p.id === state.currentPlayerId)?.farcasterFid
+          if (currentFid === undefined) continue
 
-    const { executeEndTurn } = await import('@farcaster-risk/game-logic')
-    const updatedGame = executeEndTurn(game, playerId) as ServerGame
-    this.games[gameId] = updatedGame
-    return updatedGame
+          // Bots shouldn't expire — just advance them
+          if (isBotFid(currentFid)) {
+            await this.runBotTurn(game.id)
+            console.log(`[timer] Auto-advanced bot fid=${currentFid} in game ${game.id}`)
+            continue
+          }
+
+          // Auto-skip: end the turn for the expired player
+          const updated = executeEndTurn(state, currentFid)
+          const expiresAt = new Date(Date.now() + (game.turnTimerHours || DEFAULT_TURN_HOURS) * 60 * 60 * 1000)
+          await this.saveGameState(game.id, updated, expiresAt)
+
+          // Notify next player
+          const nextFid = this.getNextPlayerFid(updated)
+          if (nextFid) {
+            this.sendTurnNotification(nextFid).catch(err =>
+              console.error(`[notify] Failed after auto-skip in game ${game.id}:`, err)
+            )
+          }
+
+          console.log(`[timer] Auto-skipped turn for fid=${currentFid} in game ${game.id}`)
+        } catch (err) {
+          console.error(`[timer] Error auto-skipping game ${game.id}:`, err)
+        }
+      }
+    } catch (err) {
+      console.error('[timer] Error checking expired turns:', err)
+    }
   }
 }

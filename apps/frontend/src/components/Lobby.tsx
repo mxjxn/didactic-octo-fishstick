@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { apiClient, LobbyGame } from '../services/api'
 
 interface LobbyProps {
@@ -13,6 +13,20 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
   const [error, setError] = useState('')
   const [openGames, setOpenGames] = useState<LobbyGame[]>([])
   const [showOpenGames, setShowOpenGames] = useState(false)
+  const [myGames, setMyGames] = useState<LobbyGame[]>([])
+
+  // Fetch user's active games on mount
+  useEffect(() => {
+    const fetchMyGames = async () => {
+      try {
+        const games = await apiClient.getMyGames(fid)
+        setMyGames(games)
+      } catch (err) {
+        console.error('Failed to fetch my games:', err)
+      }
+    }
+    fetchMyGames()
+  }, [fid])
 
   const handleCreate = async () => {
     setLoading(true)
@@ -95,6 +109,33 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     <div className="lobby">
       <h1>Farcaster Risk</h1>
       {username && <p className="lobby-username">Playing as {username}</p>}
+
+      {myGames.length > 0 && (
+        <div className="lobby-my-games">
+          <h3>Your Games</h3>
+          <ul>
+            {myGames.map(g => {
+              const isMyTurn = g.status === 'active' && g.players.find(p => p.id === g.currentPlayerId)?.farcasterFid === fid
+              const statusLabel = g.status === 'waiting' ? 'Waiting for players' : g.status === 'active' ? (isMyTurn ? '🎯 Your turn!' : 'Waiting...') : g.status
+              return (
+                <li key={g.id} className={`my-game-card ${isMyTurn ? 'my-game-card--active' : ''}`}>
+                  <div className="my-game-info">
+                    <strong>{g.inviteCode}</strong>
+                    <span className="my-game-status">{statusLabel}</span>
+                    <span className="my-game-players">{g.players.length}/4 players</span>
+                  </div>
+                  <button
+                    className="lobby-btn small"
+                    onClick={() => onGameJoined(g)}
+                  >
+                    Resume
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
 
       <div className="lobby-actions">
         <button

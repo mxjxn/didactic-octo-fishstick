@@ -1,7 +1,12 @@
 import axios from 'axios'
-import { GameState } from '../types'
+import { GameState, ActivityEntry } from '../types'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api'
+
+// In Farcaster frames, auth middleware extracts fid from trustedData.
+// In standalone dev mode, we pass farcasterFid as fallback.
+let devFid = 0
+export function setDevFid(fid: number) { devFid = fid }
 
 export interface LobbyGame extends GameState {
   inviteCode: string
@@ -9,7 +14,6 @@ export interface LobbyGame extends GameState {
 }
 
 export const apiClient = {
-  // New lobby endpoints
   async createGame(farcasterFid: number): Promise<LobbyGame> {
     const response = await axios.post(`${API_BASE_URL}/games`, { farcasterFid })
     return response.data
@@ -30,48 +34,82 @@ export const apiClient = {
     return response.data
   },
 
-  // Legacy
-  async getOrCreateGame(farcasterFid: number): Promise<GameState> {
-    const response = await axios.post(`${API_BASE_URL}/games/join`, { farcasterFid })
-    return response.data
-  },
-
   async getGame(gameId: string): Promise<GameState> {
     const response = await axios.get(`${API_BASE_URL}/games/${gameId}`)
     return response.data
   },
 
-  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, playerId: number) {
+  // Attack: fromTerritoryId, toTerritoryId — auth determines player
+  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/attack`, {
       fromTerritoryId,
       toTerritoryId,
-      playerId
+      ...(devFid ? { farcasterFid: devFid } : {})
     })
     return response.data
   },
 
-  async fortify(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number, playerId: number) {
+  // Fortify: move armies between owned connected territories
+  async fortify(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/fortify`, {
       fromTerritoryId,
       toTerritoryId,
       armies,
-      playerId
+      ...(devFid ? { farcasterFid: devFid } : {})
     })
     return response.data
   },
 
-  async endTurn(gameId: string, playerId: number) {
+  // End turn — auth determines player
+  async endTurn(gameId: string) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/end-turn`, {
-      playerId
+      ...(devFid ? { farcasterFid: devFid } : {})
     })
     return response.data
   },
 
-  async placeArmies(gameId: string, territoryId: string, armies: number, playerId: number) {
+  // Advance phase within a turn (placement→attack, attack→fortify)
+  async advancePhase(gameId: string) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/advance-phase`, {
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
+  // Place armies during placement/reinforcement phase
+  async placeArmies(gameId: string, territoryId: string, armies: number) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/place-armies`, {
       territoryId,
       armies,
-      playerId
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
+  // Add bot to waiting game (creator only)
+  async addBot(gameId: string) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/add-bot`, {
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
+  // Trigger bot turn manually (also happens automatically server-side)
+  async triggerBotTurn(gameId: string) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/bot-turn`)
+    return response.data
+  },
+
+  // Get activity feed
+  async getFeed(gameId: string): Promise<ActivityEntry[]> {
+    const response = await axios.get(`${API_BASE_URL}/games/${gameId}/feed`)
+    return response.data
+  },
+
+  // Get my active/waiting games
+  async getMyGames(farcasterFid: number): Promise<LobbyGame[]> {
+    const response = await axios.get(`${API_BASE_URL}/games/mine`, {
+      params: { farcasterFid }
     })
     return response.data
   }

@@ -12,3 +12,7 @@ cache/
 out/
 broadcast/
 lib/
+.env
+*.db
+uploads/
+

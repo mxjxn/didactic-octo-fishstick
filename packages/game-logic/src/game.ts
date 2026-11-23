@@ -6,8 +6,9 @@ const MAX_ATTACKER_DICE = 3
 const MAX_DEFENDER_DICE = 2
 
 export function initializeGame(gameId: string, players: Player[]): GameState {
-  // Distribute territories among players
-  const territories: Territory[] = INITIAL_TERRITORIES.map((t, index) => ({
+  // Distribute territories randomly among players
+  const shuffled = [...INITIAL_TERRITORIES].sort(() => Math.random() - 0.5)
+  const territories: Territory[] = shuffled.map((t, index) => ({
     ...t,
     ownerId: players[index % players.length].id,
     armies: 1,
@@ -31,7 +32,8 @@ export function initializeGame(gameId: string, players: Player[]): GameState {
 }
 
 export function redistributeTerritories(game: GameState): GameState {
-  const territories = INITIAL_TERRITORIES.map((t, index) => ({
+  const shuffled = [...INITIAL_TERRITORIES].sort(() => Math.random() - 0.5)
+  const territories = shuffled.map((t, index) => ({
     ...t,
     ownerId: game.players[index % game.players.length].id,
     armies: 1,
@@ -47,6 +49,7 @@ export function redistributeTerritories(game: GameState): GameState {
     ...game,
     territories,
     players: playersWithArmies,
+    currentPlayerId: playersWithArmies[0].id,
     phase: 'placement',
   }
 }
@@ -114,30 +117,25 @@ export function executeAttack(game: GameState, fromTerritoryId: string, toTerrit
 
   const { attackerLosses, defenderLosses } = calculateAttackResult(attackerDice, defenderDice)
 
+  const defenderArmiesLeft = toTerritory.armies - defenderLosses
+  const conquered = defenderArmiesLeft <= 0
+
   const newTerritories = game.territories.map(t => {
     if (t.id === fromTerritoryId) {
-      return { ...t, armies: t.armies - attackerLosses }
+      // If conquered, move attackerDiceCount armies out; otherwise just take losses
+      return { ...t, armies: conquered
+        ? fromTerritory.armies - attackerDiceCount
+        : t.armies - attackerLosses
+      }
     }
     if (t.id === toTerritoryId) {
-      const newArmies = t.armies - defenderLosses
-      if (newArmies <= 0) {
-        // Territory conquered
+      if (conquered) {
         return { ...t, ownerId: player.id, armies: attackerDiceCount }
       }
-      return { ...t, armies: newArmies }
+      return { ...t, armies: defenderArmiesLeft }
     }
     return t
   })
-
-  // Update attacking territory if conquest occurred
-  const conquered = toTerritory.armies - defenderLosses <= 0
-  if (conquered) {
-    const attackerIdx = newTerritories.findIndex(t => t.id === fromTerritoryId)
-    newTerritories[attackerIdx] = {
-      ...newTerritories[attackerIdx],
-      armies: newTerritories[attackerIdx].armies - attackerDiceCount
-    }
-  }
 
   // Check for game over
   const territoryOwners = new Set(newTerritories.map(t => t.ownerId))
@@ -233,13 +231,19 @@ export function executePlaceArmies(game: GameState, territoryId: string, armies:
 
   const newPlayers = game.players.map(p => {
     if (p.id === player.id) {
-      return { ...p, armiesToPlace: p.armiesToPlace - armies }
+      const newToPlace = p.armiesToPlace - armies
+      return { ...p, armiesToPlace: newToPlace }
     }
     return p
   })
 
+  // Auto-advance phase when all armies placed
+  const updatedPlayer = newPlayers.find(p => p.id === player.id)!
+  const nextPhase = updatedPlayer.armiesToPlace === 0 ? 'attack' : 'placement'
+
   return {
     ...game,
+    phase: nextPhase,
     territories: newTerritories,
     players: newPlayers,
   }
@@ -269,6 +273,21 @@ function calculateReinforcements(game: GameState, playerId: string): number {
   return reinforcements
 }
 
+export function executeAdvancePhase(game: GameState, playerId: number): GameState {
+  const player = game.players.find(p => p.farcasterFid === playerId)
+  if (!player || player.id !== game.currentPlayerId) {
+    throw new Error('Not your turn')
+  }
+
+  if (game.phase === 'placement') {
+    return { ...game, phase: 'attack' }
+  } else if (game.phase === 'attack') {
+    return { ...game, phase: 'fortify' }
+  } else {
+    throw new Error('No phase to advance from fortify — use endTurn')
+  }
+}
+
 export function executeEndTurn(game: GameState, playerId: number): GameState {
   const player = game.players.find(p => p.farcasterFid === playerId)
   if (!player || player.id !== game.currentPlayerId) {
@@ -290,20 +309,13 @@ export function executeEndTurn(game: GameState, playerId: number): GameState {
     return p
   })
 
-  // Determine next phase
-  let nextPhase: 'placement' | 'attack' | 'fortify' = 'placement'
-  if (game.phase === 'placement') {
-    nextPhase = newPlayers[nextPlayerIndex].armiesToPlace > 0 ? 'placement' : 'attack'
-  } else if (game.phase === 'attack') {
-    nextPhase = 'fortify'
-  } else {
-    nextPhase = 'placement'
-  }
+  // Each new turn always starts at placement phase
+  // (phase only advances within a turn: placement → attack → fortify)
 
   return {
     ...game,
     currentPlayerId: nextPlayer.id,
     players: newPlayers,
-    phase: nextPhase,
+    phase: 'placement',
   }
 }

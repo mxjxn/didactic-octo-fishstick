@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "test": "echo \"No tests yet\"",
+    "test": "node scripts/run-tests.js",
     "lint": "eslint . --ext .ts"
   },
   "devDependencies": {

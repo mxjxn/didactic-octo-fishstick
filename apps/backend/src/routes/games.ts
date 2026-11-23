@@ -1,17 +1,22 @@
 import { Router } from 'express'
 import { GameService } from '../services/GameService'
+import { requireAuth } from '../middleware/auth'
 
 const router = Router()
 const gameService = new GameService()
 
+// Helper: find username for a fid from game state
+function getUsername(players: { farcasterFid: number; username: string; id: string }[], fid: number, playerId?: string): string {
+  if (playerId) {
+    return players.find(p => p.id === playerId)?.username || 'Unknown'
+  }
+  return players.find(p => p.farcasterFid === fid)?.username || `Player ${fid}`
+}
+
 // Create a new game (returns lobby game with invite code)
-router.post('/', async (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   try {
-    const { farcasterFid } = req.body
-    if (farcasterFid === undefined || farcasterFid === null) {
-      return res.status(400).json({ error: 'farcasterFid is required' })
-    }
-    const game = await gameService.createGame(farcasterFid)
+    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours)
     res.json(game)
   } catch (error) {
     console.error('Error creating game:', error)
@@ -19,10 +24,10 @@ router.post('/', async (req, res) => {
   }
 })
 
-// List open games
+// List open games (no auth — discoverable)
 router.get('/open', async (_req, res) => {
   try {
-    const games = gameService.listOpenGames()
+    const games = await gameService.listOpenGames()
     res.json(games)
   } catch (error) {
     console.error('Error listing games:', error)
@@ -30,19 +35,35 @@ router.get('/open', async (_req, res) => {
   }
 })
 
-// Join or create a game (legacy)
-router.post('/join', async (req, res) => {
+// Get my active/waiting games (requires auth)
+router.get('/mine', requireAuth, async (req, res) => {
   try {
-    const { farcasterFid } = req.body
-    const game = await gameService.joinOrCreateGame(farcasterFid)
-    res.json(game)
+    const games = await gameService.getMyGames(req.farcasterFid!)
+    res.json(games)
   } catch (error) {
-    console.error('Error joining game:', error)
-    res.status(500).json({ error: 'Failed to join game' })
+    console.error('Error getting my games:', error)
+    res.status(500).json({ error: 'Failed to get your games' })
   }
 })
 
-// Get game state
+// Join a game or create one if none available (auto-match)
+router.post('/join', requireAuth, async (req, res) => {
+  try {
+    const open = await gameService.listOpenGames()
+    if (open.length > 0) {
+      const game = await gameService.joinGame(req.farcasterFid!, open[0].id)
+      return res.json(game)
+    }
+    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours)
+    res.json(game)
+  } catch (error) {
+    console.error('Error joining game:', error)
+    const status = error instanceof Error && error.message.includes('already in a game') ? 409 : 400
+    res.status(status).json({ error: error instanceof Error ? error.message : 'Failed to join game' })
+  }
+})
+
+// Get game state (no auth — discoverable)
 router.get('/:gameId', async (req, res) => {
   try {
     const { gameId } = req.params
@@ -54,15 +75,29 @@ router.get('/:gameId', async (req, res) => {
   }
 })
 
-// Join a specific game by ID or invite code
-router.post('/:gameId/join', async (req, res) => {
+// Get activity feed for a game
+router.get('/:gameId/feed', async (req, res) => {
   try {
     const { gameId } = req.params
-    const { farcasterFid } = req.body
-    if (farcasterFid === undefined || farcasterFid === null) {
-      return res.status(400).json({ error: 'farcasterFid is required' })
+    const limit = parseInt(req.query.limit as string) || 50
+    const feed = await gameService.getFeed(gameId, limit)
+    res.json(feed)
+  } catch (error) {
+    console.error('Error getting feed:', error)
+    res.status(404).json({ error: 'Feed not found' })
+  }
+})
+
+// Join a specific game by ID or invite code
+router.post('/:gameId/join', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const game = await gameService.joinGame(req.farcasterFid!, gameId)
+    // Log join
+    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    if (player) {
+      await gameService.logMove(game.id, player.id, player.username, 'join_game')
     }
-    const game = await gameService.joinGame(farcasterFid, gameId)
     res.json(game)
   } catch (error) {
     console.error('Error joining game:', error)
@@ -72,14 +107,17 @@ router.post('/:gameId/join', async (req, res) => {
 })
 
 // Start a waiting game (creator only)
-router.post('/:gameId/start', async (req, res) => {
+router.post('/:gameId/start', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { farcasterFid } = req.body
-    if (farcasterFid === undefined || farcasterFid === null) {
-      return res.status(400).json({ error: 'farcasterFid is required' })
+    const game = await gameService.startGame(gameId, req.farcasterFid!)
+    // Log start
+    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    if (player) {
+      await gameService.logMove(game.id, player.id, player.username, 'start_game', {
+        detail: `${game.players.length} players`,
+      })
     }
-    const game = await gameService.startGame(gameId, farcasterFid)
     res.json(game)
   } catch (error) {
     console.error('Error starting game:', error)
@@ -88,11 +126,28 @@ router.post('/:gameId/start', async (req, res) => {
 })
 
 // Attack action
-router.post('/:gameId/attack', async (req, res) => {
+router.post('/:gameId/attack', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { fromTerritoryId, toTerritoryId, playerId } = req.body
-    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, playerId)
+    const { fromTerritoryId, toTerritoryId } = req.body
+    const fid = req.farcasterFid!
+
+    // Get before state to detect conquest
+    const before = await gameService.getGame(gameId)
+    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, fid)
+
+    // Log attack
+    const player = before.players.find(p => p.farcasterFid === fid)
+    const beforeTerritory = before.territories.find(t => t.id === toTerritoryId)
+    const afterTerritory = result.territories.find(t => t.id === toTerritoryId)
+    const conquered = beforeTerritory && afterTerritory && beforeTerritory.ownerId !== afterTerritory.ownerId
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'attack', {
+        fromTerritory: fromTerritoryId,
+        toTerritory: toTerritoryId,
+        detail: conquered ? 'conquered' : 'repelled',
+      })
+    }
     res.json(result)
   } catch (error) {
     console.error('Error attacking:', error)
@@ -101,11 +156,23 @@ router.post('/:gameId/attack', async (req, res) => {
 })
 
 // Fortify action
-router.post('/:gameId/fortify', async (req, res) => {
+router.post('/:gameId/fortify', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { fromTerritoryId, toTerritoryId, armies, playerId } = req.body
-    const result = await gameService.fortify(gameId, fromTerritoryId, toTerritoryId, armies, playerId)
+    const { fromTerritoryId, toTerritoryId, armies } = req.body
+    const fid = req.farcasterFid!
+
+    const result = await gameService.fortify(gameId, fromTerritoryId, toTerritoryId, armies, fid)
+
+    // Log fortify
+    const player = result.players.find(p => p.farcasterFid === fid)
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'fortify', {
+        fromTerritory: fromTerritoryId,
+        toTerritory: toTerritoryId,
+        armies,
+      })
+    }
     res.json(result)
   } catch (error) {
     console.error('Error fortifying:', error)
@@ -114,11 +181,22 @@ router.post('/:gameId/fortify', async (req, res) => {
 })
 
 // Place armies
-router.post('/:gameId/place-armies', async (req, res) => {
+router.post('/:gameId/place-armies', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { territoryId, armies, playerId } = req.body
-    const result = await gameService.placeArmies(gameId, territoryId, armies, playerId)
+    const { territoryId, armies } = req.body
+    const fid = req.farcasterFid!
+
+    const result = await gameService.placeArmies(gameId, territoryId, armies, fid)
+
+    // Log placement
+    const player = result.players.find(p => p.farcasterFid === fid)
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'place', {
+        toTerritory: territoryId,
+        armies,
+      })
+    }
     res.json(result)
   } catch (error) {
     console.error('Error placing armies:', error)
@@ -126,12 +204,76 @@ router.post('/:gameId/place-armies', async (req, res) => {
   }
 })
 
-// End turn
-router.post('/:gameId/end-turn', async (req, res) => {
+// Add bot to waiting game (creator only)
+router.post('/:gameId/add-bot', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { playerId } = req.body
-    const result = await gameService.endTurn(gameId, playerId)
+    const game = await gameService.addBot(gameId, req.farcasterFid!)
+    // Log bot join
+    const bot = game.players.find(p => p.isBot)
+    if (bot) {
+      await gameService.logMove(game.id, bot.id, bot.username, 'join_game', { detail: 'bot' })
+    }
+    res.json(game)
+  } catch (error) {
+    console.error('Error adding bot:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to add bot' })
+  }
+})
+
+// Trigger bot turn (also called automatically, but exposed for polling)
+router.post('/:gameId/bot-turn', async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const before = await gameService.getGame(gameId)
+    const result = await gameService.runBotTurn(gameId)
+    if (!result) return res.status(400).json({ error: 'No bot turn to execute' })
+    // Log bot actions
+    const bot = before.players.find(p => p.isBot && p.id === before.currentPlayerId)
+    if (bot) {
+      await gameService.logBotMoves(gameId, bot.farcasterFid, bot.username, before, result)
+      await gameService.logMove(gameId, bot.id, bot.username, 'end_turn')
+    }
+    res.json(result)
+  } catch (error) {
+    console.error('Error running bot turn:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Bot turn failed' })
+  }
+})
+
+// End turn
+router.post('/:gameId/advance-phase', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const fid = req.farcasterFid!
+    const before = await gameService.getGame(gameId)
+    const result = await gameService.advancePhase(gameId, fid)
+
+    // Log phase advance
+    const player = before.players.find(p => p.farcasterFid === fid)
+    const phaseLabel = before.phase === 'placement' ? 'end_placement' : 'end_attack'
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, phaseLabel)
+    }
+    res.json(result)
+  } catch (error) {
+    console.error('Error advancing phase:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Advance phase failed' })
+  }
+})
+
+router.post('/:gameId/end-turn', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const fid = req.farcasterFid!
+    const before = await gameService.getGame(gameId)
+    const result = await gameService.endTurn(gameId, fid)
+
+    // Log end turn
+    const player = before.players.find(p => p.farcasterFid === fid)
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'end_turn')
+    }
     res.json(result)
   } catch (error) {
     console.error('Error ending turn:', error)

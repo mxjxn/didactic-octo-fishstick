@@ -6,11 +6,13 @@ interface WaitingRoomProps {
   fid: number
   onGameStarted: (game: GameState) => void
   onLeave: () => void
+  onAddBot: (game: GameState) => void
 }
 
-export default function WaitingRoom({ game, fid, onGameStarted, onLeave }: WaitingRoomProps) {
+export default function WaitingRoom({ game, fid, onGameStarted, onLeave, onAddBot }: WaitingRoomProps) {
   const isCreator = game.creatorFid === fid
   const canStart = isCreator && game.players.length >= 2
+  const botCount = game.players.filter(p => p.isBot).length
 
   const handleStart = async () => {
     try {
@@ -18,6 +20,15 @@ export default function WaitingRoom({ game, fid, onGameStarted, onLeave }: Waiti
       onGameStarted(started)
     } catch (err: unknown) {
       console.error('Failed to start game:', err)
+    }
+  }
+
+  const handleAddBot = async () => {
+    try {
+      const updated = await apiClient.addBot(game.id)
+      onAddBot(updated)
+    } catch (err: unknown) {
+      console.error('Failed to add bot:', err)
     }
   }
 
@@ -54,7 +65,8 @@ export default function WaitingRoom({ game, fid, onGameStarted, onLeave }: Waiti
                 style={{ backgroundColor: p.color }}
               />
               <span>{p.username}</span>
-              {p.farcasterFid === game.creatorFid && (
+              {p.isBot && <span className="bot-badge">🤖 Bot</span>}
+              {p.farcasterFid === game.creatorFid && !p.isBot && (
                 <span className="creator-badge">Host</span>
               )}
             </li>
@@ -67,6 +79,11 @@ export default function WaitingRoom({ game, fid, onGameStarted, onLeave }: Waiti
       )}
 
       <div className="waiting-actions">
+        {isCreator && game.players.length < 4 && botCount < 3 && (
+          <button className="lobby-btn bot-btn" onClick={handleAddBot}>
+            🤖 Add Bot
+          </button>
+        )}
         {isCreator && canStart && (
           <button className="lobby-btn primary" onClick={handleStart}>
             Start Game

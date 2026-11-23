@@ -13,6 +13,8 @@ export interface Player {
   username: string
   color: string
   armiesToPlace: number
+  isActive?: boolean
+  isBot?: boolean
 }
 
 export interface GameState {

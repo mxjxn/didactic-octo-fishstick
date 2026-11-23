@@ -132,6 +132,57 @@ h1 {
   font-size: 0.9rem;
 }
 
+.lobby-my-games {
+  margin: 1rem 0;
+}
+
+.lobby-my-games h3 {
+  font-size: 0.95rem;
+  color: rgba(255, 255, 255, 0.7);
+  margin-bottom: 0.5rem;
+}
+
+.lobby-my-games ul {
+  list-style: none;
+  padding: 0;
+}
+
+.my-game-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.4rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.my-game-card--active {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.my-game-info {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.my-game-info strong {
+  color: #fbbf24;
+}
+
+.my-game-status {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.my-game-players {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 0.8rem;
+}
+
 .lobby-loading {
   color: rgba(255, 255, 255, 0.5);
   margin-top: 1rem;
@@ -242,8 +293,20 @@ h1 {
 .waiting-player {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0;
+  gap: 8px;
+}
+
+.bot-badge {
+  font-size: 0.7em;
+  background: rgba(128, 0, 255, 0.3);
+  border: 1px solid rgba(128, 0, 255, 0.5);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.bot-btn {
+  background: linear-gradient(135deg, rgba(128, 0, 255, 0.2), rgba(0, 128, 255, 0.2)) !important;
+  border: 1px solid rgba(128, 0, 255, 0.4) !important;
 }
 
 .player-dot {
@@ -311,4 +374,223 @@ h1 {
   background: #1a1a1a;
   border-radius: 8px;
   border: 1px solid #333;
+}
+
+/* SVG Map Renderer */
+.map-renderer {
+  background: #0a0a1a;
+  border-radius: 8px;
+  border: 1px solid #222;
+  margin: 0.5rem 0;
+  touch-action: manipulation;
+}
+
+.territory-node.selectable {
+  cursor: pointer;
+}
+
+.territory-node.selectable:hover circle {
+  filter: brightness(1.3);
+  stroke-width: 2.5;
+}
+
+.territory-node.selected circle {
+  stroke: #4ade80;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.6));
+}
+
+/* Actions bar */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  justify-content: center;
+  margin-top: 1rem;
+  padding: 0.5rem;
+}
+
+.actions button {
+  padding: 0.6rem 1.2rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid #333;
+  background: #1a1a2e;
+  color: #fff;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.actions button:hover {
+  border-color: #646cff;
+  background: #2a2a4e;
+}
+
+.armies-remaining {
+  color: #fbbf24;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+/* Placement slider */
+.placement-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.placement-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: #333;
+  outline: none;
+  touch-action: manipulation;
+}
+
+.placement-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #4ade80;
+  cursor: pointer;
+  border: 2px solid #fff;
+}
+
+.placement-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #4ade80;
+  cursor: pointer;
+  border: 2px solid #fff;
+}
+
+.place-btn {
+  background: #4ade80 !important;
+  color: #000 !important;
+  border-color: #4ade80 !important;
+  font-weight: 700 !important;
+  min-width: 80px;
+}
+
+.place-btn:hover:not(:disabled) {
+  background: #22c55e !important;
+}
+
+.place-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.placement-hint {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 0.85rem;
+}
+
+.notify-btn {
+  font-size: 1.2rem !important;
+  padding: 0.4rem 0.6rem !important;
+  background: transparent !important;
+  border-color: #555 !important;
+}
+
+.notify-btn:hover {
+  border-color: #fbbf24 !important;
+  background: rgba(251, 191, 36, 0.1) !important;
+}
+
+/* Activity Feed */
+.activity-feed {
+  margin-top: 1.5rem;
+  text-align: left;
+  max-width: 600px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.activity-feed h3 {
+  font-size: 1rem;
+  color: rgba(255, 255, 255, 0.7);
+  margin-bottom: 0.75rem;
+  padding: 0 0.25rem;
+}
+
+.feed-empty {
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 0.85rem;
+  text-align: center;
+  padding: 1rem;
+}
+
+.feed-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.feed-item {
+  display: grid;
+  grid-template-columns: 1.5rem auto 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: #1a1a2e;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.feed-icon {
+  font-size: 0.9rem;
+}
+
+.feed-username {
+  color: #646cff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.feed-action {
+  color: rgba(255, 255, 255, 0.8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-time {
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 0.7rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.feed-attack.feed-item {
+  border-left: 3px solid #f87171;
+}
+
+.feed-attack .feed-action {
+  color: #fca5a5;
+}
+
+.feed-fortify.feed-item {
+  border-left: 3px solid #60a5fa;
+}
+
+.feed-place.feed-item {
+  border-left: 3px solid #4ade80;
+}
+
+.feed-conquered .feed-action {
+  color: #fbbf24;
+  font-weight: 600;
 }

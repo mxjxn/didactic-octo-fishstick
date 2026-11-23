@@ -1,11 +1,15 @@
 import { useState, useEffect } from 'react'
 import './App.css'
-import GameBoard from './components/GameBoard'
+import MapRenderer from './components/MapRenderer'
 import PlayerInfo from './components/PlayerInfo'
+import ActivityFeed from './components/ActivityFeed'
 import Lobby from './components/Lobby'
 import WaitingRoom from './components/WaitingRoom'
-import { GameState } from './types'
-import { apiClient, LobbyGame } from './services/api'
+import ArmyModal from './components/ArmyModal'
+// ArmyModal is used by handleFortifyConfirm — kept for phase 2
+import { GameState, ActivityEntry } from './types'
+import { apiClient, LobbyGame, setDevFid } from './services/api'
+import { CLASSIC_RISK_MAP } from './data/maps'
 
 interface FarcasterContext {
   user?: {
@@ -14,7 +18,6 @@ interface FarcasterContext {
   }
 }
 
-// App views: landing, waiting, playing
 type AppView = 'landing' | 'waiting' | 'playing'
 
 function App() {
@@ -24,17 +27,34 @@ function App() {
   const [lobbyGame, setLobbyGame] = useState<LobbyGame | null>(null)
   const [gameState, setGameState] = useState<GameState | null>(null)
   const [selectedTerritory, setSelectedTerritory] = useState<string | null>(null)
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false)
+  const [fortifyModal, setFortifyModal] = useState<{ open: boolean; fromId: string; toId: string; maxArmies: number }>({
+    open: false, fromId: '', toId: '', maxArmies: 0
+  })
+  const [feedEntries, setFeedEntries] = useState<ActivityEntry[]>([])
+  const [placementArmies, setPlacementArmies] = useState(1)
+
+  // Fetch activity feed for current game
+  const fetchFeed = async (gameId: string) => {
+    try {
+      const feed = await apiClient.getFeed(gameId)
+      setFeedEntries(feed)
+    } catch (err) {
+      console.error('Failed to fetch feed:', err)
+    }
+  }
 
   // Load SDK with timeout fallback
   useEffect(() => {
     const load = async () => {
-      // Detect Farcaster environment before attempting SDK import
       const inFarcaster = window.parent !== window && typeof window.parent.postMessage === 'function'
 
       if (!inFarcaster) {
         console.warn('Not in Farcaster context — running in standalone mode')
+        // Use a local FID for dev testing
+        setDevFid(1001)
         setIsReady(true)
-        setContext({ user: { fid: 0, username: 'Guest' } })
+        setContext({ user: { fid: 1001, username: 'dev-user' } })
         return
       }
 
@@ -63,13 +83,37 @@ function App() {
     load()
   }, [])
 
-  // Check URL for invite code on load
+  // Check URL for invite code or direct game ID on load
   useEffect(() => {
     if (!isReady || !context) return
     const params = new URLSearchParams(window.location.search)
     const code = params.get('code')
-    if (code && context.user?.fid && context.user.fid > 0) {
+    const gameId = params.get('game')
+    if (gameId && context.user?.fid && context.user.fid > 0) {
+      // Direct game load
+      apiClient.getGame(gameId).then(game => {
+        setGameState(game)
+        setView('playing')
+        fetchFeed(gameId)
+      }).catch(() => {})
+    } else if (code && context.user?.fid && context.user.fid > 0) {
       handleJoinByCode(code, context.user.fid)
+    } else {
+      // Auto-resume: check localStorage for last game
+      const savedGameId = localStorage.getItem('netsiege_gameId')
+      if (savedGameId && context.user?.fid && context.user.fid > 0) {
+        apiClient.getGame(savedGameId).then(game => {
+          if (game.status !== 'finished') {
+            setGameState(game)
+            setView('playing')
+            fetchFeed(savedGameId)
+          } else {
+            localStorage.removeItem('netsiege_gameId')
+          }
+        }).catch(() => {
+          localStorage.removeItem('netsiege_gameId')
+        })
+      }
     }
   }, [isReady, context])
 
@@ -85,69 +129,177 @@ function App() {
       }
     } catch (err) {
       console.error('Failed to join by code:', err)
-      // Silently fail — show landing page
     }
   }
 
   const handleGameJoined = (game: LobbyGame) => {
+    localStorage.setItem('netsiege_gameId', game.id)
     if (game.status === 'waiting') {
       setLobbyGame(game)
       setView('waiting')
     } else {
       setGameState(game)
       setView('playing')
+      fetchFeed(game.id)
     }
   }
 
   const handleGameStarted = (game: GameState) => {
+    localStorage.setItem('netsiege_gameId', game.id)
     setGameState(game)
     setView('playing')
+    fetchFeed(game.id)
   }
 
   const handleLeave = () => {
+    localStorage.removeItem('netsiege_gameId')
     setLobbyGame(null)
     setGameState(null)
+    setFeedEntries([])
     setView('landing')
-    // Clear code from URL
     window.history.replaceState({}, '', window.location.pathname)
   }
 
-  const handleTerritorySelect = (territoryId: string) => {
-    setSelectedTerritory(territoryId)
+  // Find current player
+  const getCurrentPlayer = () => {
+    if (!gameState || !context?.user?.fid) return null
+    return gameState.players.find(p => p.farcasterFid === context!.user!.fid) || null
   }
 
-  const handleAttack = async (fromId: string, toId: string) => {
-    if (!gameState || !context?.user?.fid) return
+  // Map territory click handler — routes to placement, attack, or fortify logic
+  const handleMapTerritoryClick = async (territoryId: string) => {
+    if (!gameState) return
+    const currentPlayer = getCurrentPlayer()
+    if (!currentPlayer) return
+    const isYourTurn = currentPlayer.id === gameState.currentPlayerId
+    if (!isYourTurn) return
 
-    try {
-      const updatedGame = await apiClient.attack(gameState.id, fromId, toId, context.user.fid)
-      setGameState(updatedGame)
-      setSelectedTerritory(null)
-    } catch (error) {
-      console.error('Attack failed:', error)
+    const territory = gameState.territories.find(t => t.id === territoryId)
+    if (!territory) return
+
+    if (gameState.phase === 'placement') {
+      // Placement: select owned territory (slider-based placement)
+      if (territory.ownerId === currentPlayer.id && currentPlayer.armiesToPlace > 0) {
+        setSelectedTerritory(prev => prev === territoryId ? null : territoryId)
+        setPlacementArmies(1)
+      } else {
+        setSelectedTerritory(null)
+      }
+      return
+    }
+
+    // Attack phase — two-click select
+    if (!selectedTerritory) {
+      if (territory.ownerId === currentPlayer.id && territory.armies > 1) {
+        setSelectedTerritory(territoryId)
+      }
+    } else {
+      if (territoryId === selectedTerritory) {
+        setSelectedTerritory(null)
+        return
+      }
+
+      const fromTerritory = gameState.territories.find(t => t.id === selectedTerritory)
+      if (!fromTerritory) return
+
+      if (territory.ownerId === currentPlayer.id) {
+        // Fortify — owned adjacent territory
+        setFortifyModal({
+          open: true,
+          fromId: fromTerritory.id,
+          toId: territory.id,
+          maxArmies: fromTerritory.armies - 1
+        })
+        setSelectedTerritory(null)
+      } else if (fromTerritory.neighbors.includes(territoryId)) {
+        // Attack enemy adjacent territory
+        try {
+          const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId)
+          setGameState(updated)
+          fetchFeed(gameState.id)
+          setSelectedTerritory(null)
+        } catch (err) {
+          console.error('Attack failed:', err)
+        }
+      }
     }
   }
 
-  const handleFortify = async (fromId: string, toId: string, armies: number) => {
-    if (!gameState || !context?.user?.fid) return
-
+  const handleFortifyConfirm = async (armies: number) => {
+    if (!gameState) return
     try {
-      const updatedGame = await apiClient.fortify(gameState.id, fromId, toId, armies, context.user.fid)
-      setGameState(updatedGame)
+      const updated = await apiClient.fortify(
+        gameState.id,
+        fortifyModal.fromId,
+        fortifyModal.toId,
+        armies
+      )
+      setGameState(updated)
+      fetchFeed(gameState.id)
+    } catch (err) {
+      console.error('Fortify failed:', err)
+    }
+    setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })
+  }
+
+  const handlePlacementConfirm = async () => {
+    if (!gameState || !selectedTerritory || placementArmies < 1) return
+    const currentPlayer = getCurrentPlayer()
+    if (!currentPlayer) return
+    try {
+      const count = Math.min(placementArmies, currentPlayer.armiesToPlace)
+      const updated = await apiClient.placeArmies(gameState.id, selectedTerritory, count)
+      setGameState(updated)
+      fetchFeed(gameState.id)
+      // Keep territory selected, reset slider if armies exhausted
+      const remaining = currentPlayer.armiesToPlace - count
+      if (remaining <= 0) {
+        setSelectedTerritory(null)
+        setPlacementArmies(1)
+      } else {
+        setPlacementArmies(Math.min(1, remaining))
+      }
+    } catch (err) {
+      console.error('Place armies failed:', err)
+    }
+  }
+
+  const handleAdvancePhase = async () => {
+    if (!gameState) return
+    try {
+      const updated = await apiClient.advancePhase(gameState.id)
+      setGameState(updated)
       setSelectedTerritory(null)
+      fetchFeed(gameState.id)
     } catch (error) {
-      console.error('Fortify failed:', error)
+      console.error('Advance phase failed:', error)
     }
   }
 
   const handleEndTurn = async () => {
-    if (!gameState || !context?.user?.fid) return
-
+    if (!gameState) return
     try {
-      const updatedGame = await apiClient.endTurn(gameState.id, context.user.fid)
-      setGameState(updatedGame)
+      const updated = await apiClient.endTurn(gameState.id)
+      setGameState(updated)
+      setSelectedTerritory(null)
+      fetchFeed(gameState.id)
     } catch (error) {
       console.error('End turn failed:', error)
+    }
+  }
+
+  const handleEnableNotifications = async () => {
+    try {
+      const mod = await import('@farcaster/miniapp-sdk')
+      const sdk = (mod as any).sdk
+      if (sdk?.actions?.addMiniApp) {
+        const result = await sdk.actions.addMiniApp()
+        if (result) {
+          setNotificationsEnabled(true)
+        }
+      }
+    } catch (error) {
+      console.error('Failed to enable notifications:', error)
     }
   }
 
@@ -166,6 +318,10 @@ function App() {
     )
   }
 
+  const handleAddBot = (game: GameState) => {
+    setLobbyGame({ ...lobbyGame!, ...game } as LobbyGame)
+  }
+
   // Waiting room / lobby
   if (view === 'waiting' && lobbyGame) {
     return (
@@ -174,38 +330,92 @@ function App() {
         fid={context?.user?.fid || 0}
         onGameStarted={handleGameStarted}
         onLeave={handleLeave}
+        onAddBot={handleAddBot}
       />
     )
   }
 
-  // Game board
+  // Game board with SVG map
   if (view === 'playing' && gameState) {
-    const currentPlayer = gameState.players.find(p => p.id === gameState.currentPlayerId)
+    const currentPlayer = getCurrentPlayer()
+    const isYourTurn = currentPlayer?.id === gameState.currentPlayerId
+    const activePlayer = gameState.players.find(p => p.id === gameState.currentPlayerId)
 
     return (
       <div className="app">
-        <h1>Farcaster Risk</h1>
-
         <PlayerInfo
-          player={currentPlayer}
+          player={activePlayer}
           gameState={gameState}
-          isYourTurn={context?.user?.fid === currentPlayer?.farcasterFid}
+          isYourTurn={!!isYourTurn}
         />
 
-        <GameBoard
+        <MapRenderer
+          mapDef={CLASSIC_RISK_MAP}
           territories={gameState.territories}
-          selectedTerritory={selectedTerritory}
-          onTerritorySelect={handleTerritorySelect}
-          onAttack={handleAttack}
-          onFortify={handleFortify}
+          players={gameState.players}
           currentPlayerId={gameState.currentPlayerId}
+          selectedTerritory={selectedTerritory}
+          onTerritoryClick={handleMapTerritoryClick}
+          phase={gameState.phase}
+          yourPlayerId={currentPlayer?.id}
         />
 
-        {context?.user?.fid === currentPlayer?.farcasterFid && (
-          <div className="actions">
-            <button onClick={handleEndTurn}>End Turn</button>
+        {isYourTurn && (
+        <div className="actions">
+        {/* Placement: slider + Place button */}
+        {gameState.phase === 'placement' && currentPlayer && (
+          <>
+            <span className="armies-remaining">
+              {currentPlayer.armiesToPlace} to place
+            </span>
+            {selectedTerritory && (
+              <div className="placement-slider-row">
+                <input
+                  type="range"
+                  min={1}
+                  max={currentPlayer.armiesToPlace}
+                  value={placementArmies}
+                  onChange={(e) => setPlacementArmies(parseInt(e.target.value))}
+                  className="placement-slider"
+                />
+                <button
+                  className="place-btn"
+                  onClick={handlePlacementConfirm}
+                  disabled={placementArmies < 1}
+                >
+                  Place {placementArmies}
+                </button>
+              </div>
+            )}
+            {!selectedTerritory && <span className="placement-hint">Tap a territory to place</span>}
+            <button onClick={handleAdvancePhase}>End Placement</button>
+          </>
+        )}
+            {gameState.phase === 'attack' && (
+              <button onClick={handleAdvancePhase}>End Attack</button>
+            )}
+            {gameState.phase === 'fortify' && (
+              <button onClick={handleEndTurn}>End Turn</button>
+            )}
+            {!notificationsEnabled && (
+              <button className="notify-btn" onClick={handleEnableNotifications}>
+                🔔
+              </button>
+            )}
           </div>
         )}
+
+        <ArmyModal
+          isOpen={fortifyModal.open}
+          maxArmies={fortifyModal.maxArmies}
+          onConfirm={handleFortifyConfirm}
+          onCancel={() => setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })}
+        />
+
+        <ActivityFeed
+          entries={feedEntries}
+          territoryNames={Object.fromEntries(gameState.territories.map(t => [t.id, t.name]))}
+        />
       </div>
     )
   }
