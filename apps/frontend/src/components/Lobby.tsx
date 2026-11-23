@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { apiClient, LobbyGame } from '../services/api'
+import Dashboard from './Dashboard'
 
 interface LobbyProps {
   fid: number
@@ -15,18 +16,28 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
   const [showOpenGames, setShowOpenGames] = useState(false)
   const [myGames, setMyGames] = useState<LobbyGame[]>([])
 
-  // Fetch user's active games on mount
-  useEffect(() => {
-    const fetchMyGames = async () => {
-      try {
-        const games = await apiClient.getMyGames(fid)
-        setMyGames(games)
-      } catch (err) {
-        console.error('Failed to fetch my games:', err)
-      }
+  // Fetch user's active games
+  const fetchMyGames = async () => {
+    try {
+      const games = await apiClient.getMyGames(fid)
+      setMyGames(games)
+    } catch (err) {
+      console.error('Failed to fetch my games:', err)
     }
+  }
+
+  useEffect(() => {
     fetchMyGames()
+    // Keep the dashboard fresh — turn changes, expiries, joins
+    const id = setInterval(fetchMyGames, 15000)
+    return () => clearInterval(id)
   }, [fid])
+
+  // Extract the server's error message from axios errors
+  const errMsg = (err: unknown, fallback: string): string => {
+    const e = err as { response?: { data?: { error?: string } }; message?: string }
+    return e?.response?.data?.error || e?.message || fallback
+  }
 
   const handleCreate = async () => {
     setLoading(true)
@@ -35,7 +46,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
       const game = await apiClient.createGame(fid)
       onGameJoined(game)
     } catch (err) {
-      setError('Failed to create game')
+      setError(errMsg(err, 'Failed to create game'))
     } finally {
       setLoading(false)
     }
@@ -49,8 +60,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
       const game = await apiClient.joinGame(fid, joinCode.trim().toUpperCase())
       onGameJoined(game)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to join game'
-      setError(msg)
+      setError(errMsg(err, 'Failed to join game'))
     } finally {
       setLoading(false)
     }
@@ -70,8 +80,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
         onGameJoined(game)
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to find a game'
-      setError(msg)
+      setError(errMsg(err, 'Failed to find a game'))
     } finally {
       setLoading(false)
     }
@@ -110,32 +119,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
       <h1>Farcaster Risk</h1>
       {username && <p className="lobby-username">Playing as {username}</p>}
 
-      {myGames.length > 0 && (
-        <div className="lobby-my-games">
-          <h3>Your Games</h3>
-          <ul>
-            {myGames.map(g => {
-              const isMyTurn = g.status === 'active' && g.players.find(p => p.id === g.currentPlayerId)?.farcasterFid === fid
-              const statusLabel = g.status === 'waiting' ? 'Waiting for players' : g.status === 'active' ? (isMyTurn ? '🎯 Your turn!' : 'Waiting...') : g.status
-              return (
-                <li key={g.id} className={`my-game-card ${isMyTurn ? 'my-game-card--active' : ''}`}>
-                  <div className="my-game-info">
-                    <strong>{g.inviteCode}</strong>
-                    <span className="my-game-status">{statusLabel}</span>
-                    <span className="my-game-players">{g.players.length}/4 players</span>
-                  </div>
-                  <button
-                    className="lobby-btn small"
-                    onClick={() => onGameJoined(g)}
-                  >
-                    Resume
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      )}
+      <Dashboard games={myGames} fid={fid} onResume={onGameJoined} />
 
       <div className="lobby-actions">
         <button

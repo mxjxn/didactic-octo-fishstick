@@ -20,7 +20,9 @@ router.post('/', requireAuth, async (req, res) => {
     res.json(game)
   } catch (error) {
     console.error('Error creating game:', error)
-    res.status(500).json({ error: 'Failed to create game' })
+    const msg = error instanceof Error ? error.message : 'Failed to create game'
+    const status = msg.includes('one game at a time') ? 409 : 500
+    res.status(status).json({ error: msg })
   }
 })
 

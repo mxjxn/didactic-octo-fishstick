@@ -220,11 +220,33 @@ export class GameService {
     const timerHours = Math.min(Math.max(turnTimerHours || DEFAULT_TURN_HOURS, 1), MAX_TURN_HOURS)
     const resolvedMapId = mapId && mapHas(mapId) ? mapId : 'classic'
 
-    // Check for existing waiting game
+    // Check for existing waiting game THEY created (idempotent re-entry).
+    // Games they merely joined do NOT count — fall through to the host cap + fresh create.
     const existing = await this.findGameByFid(farcasterFid)
     if (existing && existing.status === 'waiting') {
-      const { game, state } = await this.loadGameState(existing.id)
-      return gameStateToServerGame(state, game, farcasterFid)
+      const full = await prisma.game.findUnique({
+        where: { id: existing.id },
+        include: { players: { orderBy: { createdAt: 'asc' }, include: { user: true } } },
+      })
+      if (full && full.players[0]?.user?.farcasterFid === farcasterFid) {
+        const { game, state } = await this.loadGameState(existing.id)
+        return gameStateToServerGame(state, game, farcasterFid)
+      }
+    }
+
+    // Multiple simultaneous games are allowed — but only one as CREATOR.
+    // Creator = first player (createdAt order). Waiting games already returned above,
+    // so reaching here means they host an active game.
+    const userForCap = await prisma.user.findUnique({ where: { farcasterFid } })
+    if (userForCap) {
+      const hosting = await prisma.game.findMany({
+        where: { status: { not: 'finished' } },
+        include: { players: { orderBy: { createdAt: 'asc' } } },
+      })
+      const mineCreated = hosting.find(g => g.players[0]?.userId === userForCap.id)
+      if (mineCreated) {
+        throw new Error(`You can only host one game at a time — ${mineCreated.inviteCode} is still running. Join other games with an invite code.`)
+      }
     }
 
     const userData = await this.getUserData(farcasterFid)
@@ -277,9 +299,7 @@ export class GameService {
       return gameStateToServerGame(state, game)
     }
 
-    // Check not already in another game
-    const existingGame = await this.findGameByFid(farcasterFid)
-    if (existingGame && existingGame.id !== gameId) throw new Error('You are already in a game')
+    // Multiple simultaneous games per player are allowed (host cap lives in createGame)
 
     const userData = await this.getUserData(farcasterFid)
 

@@ -48,7 +48,8 @@ model Player {
   color         String
   armiesToPlace Int      @default(0)
   isActive      Boolean  @default(true)
-  
+  createdAt     DateTime @default(now()) // first player = creator (host-cap rule)
+
   game          Game     @relation(fields: [gameId], references: [id])
   user          User     @relation(fields: [userId], references: [id])
   

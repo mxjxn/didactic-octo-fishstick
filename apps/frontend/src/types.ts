@@ -37,6 +37,7 @@ export interface GameState {
   winner?: string
   mapId?: string
   turnExpiresAt?: string | null
+  turnTimerHours?: number
   turnNumber?: number
   canResetTurn?: boolean
   lastAttack?: AttackOutcome
