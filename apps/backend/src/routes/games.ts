@@ -16,11 +16,45 @@ function getUsername(players: { farcasterFid: number; username: string; id: stri
 // Create a new game (returns lobby game with invite code)
 router.post('/', requireAuth, async (req, res) => {
   try {
-    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours)
+    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours, req.body.mapId)
     res.json(game)
   } catch (error) {
     console.error('Error creating game:', error)
     res.status(500).json({ error: 'Failed to create game' })
+  }
+})
+
+// Reset turn to its starting state (undo everything done this turn)
+router.post('/:gameId/reset-turn', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const fid = req.farcasterFid!
+    const result = await gameService.resetTurn(gameId, fid)
+    const player = result.players.find(p => p.farcasterFid === fid)
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'reset_turn')
+    }
+    res.json(result)
+  } catch (error) {
+    console.error('Error resetting turn:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Reset turn failed' })
+  }
+})
+
+// Resign from a game (player becomes inactive; turn rotates past them)
+router.post('/:gameId/resign', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const fid = req.farcasterFid!
+    const result = await gameService.resignGame(gameId, fid)
+    const player = result.players.find(p => p.farcasterFid === fid)
+    if (player) {
+      await gameService.logMove(gameId, player.id, player.username, 'resigned')
+    }
+    res.json(result)
+  } catch (error) {
+    console.error('Error resigning:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Resign failed' })
   }
 })
 
@@ -129,12 +163,12 @@ router.post('/:gameId/start', requireAuth, async (req, res) => {
 router.post('/:gameId/attack', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const { fromTerritoryId, toTerritoryId } = req.body
+    const { fromTerritoryId, toTerritoryId, attackerDiceCount } = req.body
     const fid = req.farcasterFid!
 
     // Get before state to detect conquest
     const before = await gameService.getGame(gameId)
-    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, fid)
+    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, fid, attackerDiceCount)
 
     // Log attack
     const player = before.players.find(p => p.farcasterFid === fid)
@@ -146,6 +180,8 @@ router.post('/:gameId/attack', requireAuth, async (req, res) => {
         fromTerritory: fromTerritoryId,
         toTerritory: toTerritoryId,
         detail: conquered ? 'conquered' : 'repelled',
+        attackerDice: result.lastAttack?.attackerDice,
+        defenderDice: result.lastAttack?.defenderDice,
       })
     }
     res.json(result)

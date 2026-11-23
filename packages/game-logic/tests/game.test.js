@@ -235,3 +235,125 @@ test('pure functions never mutate their input', () => {
   restored()
   assert.deepEqual(JSON.parse(JSON.stringify(game)), snap)
 })
+
+// --- Dice choice & attack outcome (Phase 3) ---
+
+test('executeAttack accepts attackerDiceCount and fills outcome', () => {
+  const game = twoPlayerState()
+  const outcome = {}
+  // attacker 1 die (rolls 6), defender 2 dice (rolls 6,6): tie favors defender
+  const restore = stubRandom([0.99, 0.99, 0.99])
+  const next = executeAttack(game, 'a1', 'b1', P1_FID, { attackerDiceCount: 1, outcome })
+  restore()
+  assert.equal(outcome.attackerDice.length, 1)
+  assert.equal(outcome.defenderDice.length, 2)
+  assert.equal(outcome.attackerDice[0], 6)
+  assert.equal(outcome.defenderDice[0], 6)
+  assert.equal(outcome.attackerLosses, 1)
+  assert.equal(outcome.defenderLosses, 0)
+  assert.equal(outcome.conquered, false)
+  assert.equal(outcome.attackerDiceCount, 1)
+  assert.equal(outcome.defenderDiceCount, 2)
+  assert.equal(next.territories.find(t => t.id === 'a1').armies, 5)
+})
+
+test('executeAttack defaults to max dice when attackerDiceCount omitted', () => {
+  const game = twoPlayerState()
+  const outcome = {}
+  const restore = stubRandom([0.99, 0.99, 0.99, 0.99, 0.99])
+  executeAttack(game, 'a1', 'b1', P1_FID, { outcome })
+  restore()
+  assert.equal(outcome.attackerDiceCount, 3) // min(3, 6 armies - 1)
+  assert.equal(outcome.defenderDiceCount, 2)
+})
+
+test('executeAttack rejects invalid attackerDiceCount', () => {
+  const game = twoPlayerState()
+  assert.throws(() => executeAttack(game, 'a1', 'b1', P1_FID, { attackerDiceCount: 0 }), /Invalid attacker dice count/)
+  assert.throws(() => executeAttack(game, 'a1', 'b1', P1_FID, { attackerDiceCount: 9 }), /Invalid attacker dice count/)
+  assert.throws(() => executeAttack(game, 'a1', 'b1', P1_FID, { attackerDiceCount: 1.5 }), /Invalid attacker dice count/)
+})
+
+// --- Elimination ---
+
+test('attack eliminating defenders last territory ends game', () => {
+  const game = twoPlayerState({ currentPlayerId: 'p2' })
+  // p2 owns everything except a1 (p1's last territory, 2 armies)
+  game.territories = game.territories.map(t =>
+    t.id === 'a1' ? { ...t, ownerId: 'p1', armies: 2 } : { ...t, ownerId: 'p2', armies: 10 }
+  )
+  // attacker 3x6, defender 2x1 -> defender loses 2, conquered
+  const restore = stubRandom([0.99, 0.99, 0.99, 0.0, 0.0])
+  const next = executeAttack(game, 'b1', 'a1', P2_FID)
+  restore()
+  assert.equal(next.status, 'finished')
+  assert.equal(next.winner, 'p2')
+  assert.equal(next.players.find(p => p.id === 'p1').isActive, false)
+})
+
+test('attack eliminating a player in 3p game marks them inactive but game continues', () => {
+  const p3 = mkPlayer('p3', 300, 'Cara')
+  const game = twoPlayerState({
+    currentPlayerId: 'p2',
+    players: [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), p3],
+  })
+  game.territories = [
+    mkTerritory('a1', 'p1', 6, ['a2', 'b1'], 'Alpha'),
+    mkTerritory('a2', 'p1', 3, ['a1', 'b1'], 'Alpha'),
+    mkTerritory('b1', 'p2', 8, ['a1', 'a2', 'b2', 'c1'], 'Beta'),
+    mkTerritory('b2', 'p2', 4, ['b1'], 'Beta'),
+    mkTerritory('c1', 'p3', 2, ['b1'], 'Gamma'),
+  ]
+  // attacker 3x6 vs defender 2x1 -> c1 conquered, p3 eliminated
+  const restore = stubRandom([0.99, 0.99, 0.99, 0.0, 0.0])
+  const next = executeAttack(game, 'b1', 'c1', P2_FID)
+  restore()
+  assert.notEqual(next.status, 'finished')
+  assert.equal(next.players.find(p => p.id === 'p3').isActive, false)
+})
+
+test('executeEndTurn skips eliminated players', () => {
+  const p3 = mkPlayer('p3', 300, 'Cara')
+  p3.isActive = false
+  const game = twoPlayerState({ players: [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), p3], currentPlayerId: 'p1' })
+  const next = executeEndTurn(game, P1_FID)
+  assert.equal(next.currentPlayerId, 'p2')
+})
+
+test('executeEndTurn finishes game when all other players are eliminated', () => {
+  const p3 = mkPlayer('p3', 300, 'Cara')
+  p3.isActive = false
+  const game = twoPlayerState({ currentPlayerId: 'p2' })
+  game.players = [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), p3]
+  game.players[0].isActive = false
+  const next = executeEndTurn(game, P2_FID)
+  assert.equal(next.status, 'finished')
+  assert.equal(next.winner, 'p2')
+})
+
+// --- Resign ---
+
+const { executeResign } = require('../dist')
+
+test('executeResign marks player inactive; 3p game continues', () => {
+  const game = twoPlayerState({ players: [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), mkPlayer('p3', 300, 'Cara')] })
+  const next = executeResign(game, P2_FID)
+  assert.equal(next.status, 'active')
+  assert.equal(next.players.find(p => p.id === 'p2').isActive, false)
+})
+
+test('executeResign by current player hands off turn to next active', () => {
+  const game = twoPlayerState({ currentPlayerId: 'p2', players: [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), mkPlayer('p3', 300, 'Cara')] })
+  const next = executeResign(game, P2_FID)
+  assert.equal(next.currentPlayerId, 'p3')
+  assert.equal(next.phase, 'placement')
+})
+
+test('executeResign when only one active player remains finishes game', () => {
+  const p3 = mkPlayer('p3', 300, 'Cara')
+  p3.isActive = false
+  const game = twoPlayerState({ players: [mkPlayer('p1', P1_FID, 'A'), mkPlayer('p2', P2_FID, 'B'), p3] })
+  const next = executeResign(game, P1_FID)
+  assert.equal(next.status, 'finished')
+  assert.equal(next.winner, 'p2')
+})

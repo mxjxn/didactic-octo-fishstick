@@ -10,6 +10,9 @@
     "test": "node scripts/run-tests.js",
     "lint": "eslint . --ext .ts"
   },
+  "dependencies": {
+    "@farcaster-risk/maps": "*"
+  },
   "devDependencies": {
     "typescript": "^5.2.2",
     "eslint": "^8.57.0",

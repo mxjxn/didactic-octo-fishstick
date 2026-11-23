@@ -13,8 +13,10 @@ import {
   generateBotFid,
   generateBotUsername,
   executeAdvancePhase,
+  executeResign,
+  AttackOutcome,
 } from '@farcaster-risk/game-logic'
-import { INITIAL_TERRITORIES } from '@farcaster-risk/game-logic'
+import { getMap, mapHas } from '@farcaster-risk/maps'
 
 const NEYNAR_API_KEY = process.env.NEYNAR_API_KEY || ''
 const MINIAPP_URL = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
@@ -24,10 +26,12 @@ const MAX_TURN_HOURS = 48
 
 const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
 
-// Build neighbor lookup from static territory definitions
-const NEIGHBOR_MAP: Record<string, string[]> = {}
-for (const t of INITIAL_TERRITORIES) {
-  NEIGHBOR_MAP[t.id] = t.neighbors
+// Neighbor lookup per map (custom maps supported; adjacency comes from the map package)
+function neighborsFor(mapId?: string): Record<string, string[]> {
+  const map = getMap(mapId)
+  const out: Record<string, string[]> = {}
+  for (const t of map.territories) out[t.id] = t.neighbors
+  return out
 }
 
 function generateInviteCode(): string {
@@ -50,17 +54,22 @@ type DbGame = {
   inviteCode: string | null
   turnExpiresAt: Date | null
   turnTimerHours: number
+  mapId: string
+  turnNumber?: number
+  turnStartState?: string | null
   players: { id: string; userId: string; color: string; armiesToPlace: number; isActive: boolean; user: { farcasterFid: number; username: string } }[]
   territories: { id: string; name: string; continent: string; ownerId: string; armies: number }[]
 }
 
 function dbToGameState(game: DbGame): GameState {
+  const neighbors = neighborsFor(game.mapId)
   return {
     id: game.id,
     status: game.status as GameState['status'],
     currentPlayerId: game.currentPlayerId || '',
     phase: game.phase as GameState['phase'],
     winner: game.winner || undefined,
+    mapId: game.mapId || 'classic',
     players: game.players.map(p => ({
       id: p.id,
       farcasterFid: p.user.farcasterFid,
@@ -75,13 +84,13 @@ function dbToGameState(game: DbGame): GameState {
       name: t.name,
       ownerId: t.ownerId,
       armies: t.armies,
-      neighbors: NEIGHBOR_MAP[t.name] || [],
+      neighbors: neighbors[t.name] || [],
       continent: t.continent,
     })),
   }
 }
 
-export type ServerGame = GameState & { inviteCode?: string; turnExpiresAt?: string | null; turnTimerHours?: number; creatorFid?: number }
+export type ServerGame = GameState & { inviteCode?: string; turnExpiresAt?: string | null; turnTimerHours?: number; creatorFid?: number; turnNumber?: number; canResetTurn?: boolean; lastAttack?: AttackOutcome }
 
 export type ActivityEntry = {
   id: string
@@ -101,6 +110,8 @@ function gameStateToServerGame(gs: GameState, game: DbGame, creatorFid?: number)
     inviteCode: game.inviteCode || undefined,
     turnExpiresAt: game.turnExpiresAt?.toISOString() || null,
     turnTimerHours: game.turnTimerHours,
+    turnNumber: game.turnNumber ?? 0,
+    canResetTurn: game.status === 'active' && !!game.turnStartState,
     creatorFid,
   }
 }
@@ -171,11 +182,11 @@ export class GameService {
       })
     }
 
-    // Update players' armiesToPlace
+    // Update players' armiesToPlace and active flag
     for (const p of state.players) {
       await prisma.player.update({
         where: { id: p.id },
-        data: { armiesToPlace: p.armiesToPlace },
+        data: { armiesToPlace: p.armiesToPlace, isActive: p.isActive !== false },
       })
     }
 
@@ -192,10 +203,22 @@ export class GameService {
     })
   }
 
+  // Store the turn-start snapshot (server-side "reset turn" / undo support)
+  private async snapshotTurn(gameId: string, state: GameState, turnNumber: number) {
+    await prisma.game.update({
+      where: { id: gameId },
+      data: {
+        turnNumber,
+        turnStartState: JSON.stringify(state),
+      },
+    })
+  }
+
   // --- Public API ---
 
-  async createGame(farcasterFid: number, turnTimerHours?: number): Promise<ServerGame> {
+  async createGame(farcasterFid: number, turnTimerHours?: number, mapId?: string): Promise<ServerGame> {
     const timerHours = Math.min(Math.max(turnTimerHours || DEFAULT_TURN_HOURS, 1), MAX_TURN_HOURS)
+    const resolvedMapId = mapId && mapHas(mapId) ? mapId : 'classic'
 
     // Check for existing waiting game
     const existing = await this.findGameByFid(farcasterFid)
@@ -224,6 +247,7 @@ export class GameService {
         phase: 'placement',
         inviteCode,
         turnTimerHours: timerHours,
+        mapId: resolvedMapId,
         players: {
           create: {
             userId: user.id,
@@ -322,6 +346,7 @@ export class GameService {
     const updated = executeBotTurn(state, currentPlayer.farcasterFid)
     const expiresAt = setTurnExpiry(game)
     await this.saveGameState(gameId, updated, expiresAt)
+    await this.snapshotTurn(gameId, updated, (game.turnNumber || 0) + 1)
 
     // Log bot actions to activity feed
     await this.logBotMoves(gameId, currentPlayer.farcasterFid, currentPlayer.username, beforeState, updated)
@@ -366,6 +391,7 @@ export class GameService {
     const initialExpiry = setTurnExpiry(game)
 
     await this.saveGameState(gameId, activeState, initialExpiry)
+    await this.snapshotTurn(gameId, activeState, 1)
 
     // Reload to get fresh turnExpiresAt from DB
     const { game: fresh, state: freshState } = await this.loadGameState(gameId)
@@ -416,9 +442,17 @@ export class GameService {
     return games.map(g => gameStateToServerGame(dbToGameState(g as unknown as DbGame), g as unknown as DbGame))
   }
 
-  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, playerId: number): Promise<ServerGame> {
+  async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, playerId: number, attackerDiceCount?: number): Promise<ServerGame> {
     const { game, state } = await this.loadGameState(gameId)
-    const updated = executeAttack(state, fromTerritoryId, toTerritoryId, playerId)
+    const outcome: AttackOutcome = { attackerDice: [], defenderDice: [], attackerLosses: 0, defenderLosses: 0, conquered: false, attackerDiceCount: 0, defenderDiceCount: 0 }
+    const updated = executeAttack(state, fromTerritoryId, toTerritoryId, playerId, { attackerDiceCount, outcome })
+    await this.saveGameState(gameId, updated)
+    return { ...gameStateToServerGame(updated, game), lastAttack: outcome }
+  }
+
+  async resignGame(gameId: string, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeResign(state, playerId)
     await this.saveGameState(gameId, updated)
     return gameStateToServerGame(updated, game)
   }
@@ -449,6 +483,7 @@ export class GameService {
     const updated = executeEndTurn(state, playerId)
     const expiresAt = setTurnExpiry(game)
     await this.saveGameState(gameId, updated, expiresAt)
+    await this.snapshotTurn(gameId, updated, (game.turnNumber || 0) + 1)
 
     // Notify next player it's their turn
     const nextFid = this.getNextPlayerFid(updated)
@@ -464,6 +499,23 @@ export class GameService {
     }
 
     return gameStateToServerGame(updated, game)
+  }
+
+  // Restore the turn-start snapshot (undo everything done so far this turn)
+  async resetTurn(gameId: string, farcasterFid: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    if (state.status !== 'active') throw new Error('Game is not active')
+
+    const player = state.players.find(p => p.farcasterFid === farcasterFid)
+    if (!player || player.id !== state.currentPlayerId) throw new Error('Not your turn')
+    if (!game.turnStartState) throw new Error('No turn snapshot available for this game')
+
+    const snap = JSON.parse(game.turnStartState) as GameState
+    if (snap.currentPlayerId !== state.currentPlayerId) throw new Error('Snapshot does not belong to the current player')
+
+    await this.saveGameState(gameId, snap)
+    const { state: fresh, game: freshGame } = await this.loadGameState(gameId)
+    return gameStateToServerGame(fresh, freshGame)
   }
 
   // --- Notifications ---
@@ -520,6 +572,8 @@ export class GameService {
     toTerritory?: string
     armies?: number
     detail?: string
+    attackerDice?: number[]
+    defenderDice?: number[]
   }) {
     await prisma.move.create({
       data: {
@@ -630,6 +684,7 @@ export class GameService {
           const updated = executeEndTurn(state, currentFid)
           const expiresAt = new Date(Date.now() + (game.turnTimerHours || DEFAULT_TURN_HOURS) * 60 * 60 * 1000)
           await this.saveGameState(game.id, updated, expiresAt)
+          await this.snapshotTurn(game.id, updated, (game.turnNumber || 0) + 1)
 
           // Notify next player
           const nextFid = this.getNextPlayerFid(updated)

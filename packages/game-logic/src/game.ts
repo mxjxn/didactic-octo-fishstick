@@ -1,17 +1,20 @@
 import { GameState, Player, Territory } from './types'
-import { INITIAL_TERRITORIES, CONTINENT_BONUSES } from './territories'
+import { getMap, MapDef, CLASSIC_MAP } from '@farcaster-risk/maps'
 
 // Game constants
 const MAX_ATTACKER_DICE = 3
 const MAX_DEFENDER_DICE = 2
 
-export function initializeGame(gameId: string, players: Player[]): GameState {
+export function initializeGame(gameId: string, players: Player[], map: MapDef = CLASSIC_MAP): GameState {
   // Distribute territories randomly among players
-  const shuffled = [...INITIAL_TERRITORIES].sort(() => Math.random() - 0.5)
+  const shuffled = [...map.territories].sort(() => Math.random() - 0.5)
   const territories: Territory[] = shuffled.map((t, index) => ({
-    ...t,
+    id: t.id,
+    name: t.name,
     ownerId: players[index % players.length].id,
     armies: 1,
+    neighbors: t.neighbors,
+    continent: t.continent,
   }))
 
   // Calculate initial armies to place
@@ -28,15 +31,20 @@ export function initializeGame(gameId: string, players: Player[]): GameState {
     players: playersWithArmies,
     territories,
     phase: 'placement',
+    mapId: map.id,
   }
 }
 
 export function redistributeTerritories(game: GameState): GameState {
-  const shuffled = [...INITIAL_TERRITORIES].sort(() => Math.random() - 0.5)
-  const territories = shuffled.map((t, index) => ({
-    ...t,
+  const map = getMap(game.mapId)
+  const shuffled = [...map.territories].sort(() => Math.random() - 0.5)
+  const territories: Territory[] = shuffled.map((t, index) => ({
+    id: t.id,
+    name: t.name,
     ownerId: game.players[index % game.players.length].id,
     armies: 1,
+    neighbors: t.neighbors,
+    continent: t.continent,
   }))
 
   const initialArmies = game.players.length === 2 ? 40 : game.players.length === 3 ? 35 : 30
@@ -75,7 +83,17 @@ function calculateAttackResult(attackerDice: number[], defenderDice: number[]): 
   return { attackerLosses, defenderLosses }
 }
 
-export function executeAttack(game: GameState, fromTerritoryId: string, toTerritoryId: string, playerId: number): GameState {
+export interface AttackOutcome {
+  attackerDice: number[]
+  defenderDice: number[]
+  attackerLosses: number
+  defenderLosses: number
+  conquered: boolean
+  attackerDiceCount: number
+  defenderDiceCount: number
+}
+
+export function executeAttack(game: GameState, fromTerritoryId: string, toTerritoryId: string, playerId: number, opts?: { attackerDiceCount?: number; outcome?: AttackOutcome }): GameState {
   const player = game.players.find(p => p.farcasterFid === playerId)
   if (!player || player.id !== game.currentPlayerId) {
     throw new Error('Not your turn')
@@ -109,7 +127,14 @@ export function executeAttack(game: GameState, fromTerritoryId: string, toTerrit
   }
 
   // Execute attack
-  const attackerDiceCount = Math.min(MAX_ATTACKER_DICE, fromTerritory.armies - 1)
+  const maxAttackerDice = Math.min(MAX_ATTACKER_DICE, fromTerritory.armies - 1)
+  let attackerDiceCount = maxAttackerDice
+  if (opts?.attackerDiceCount !== undefined) {
+    if (!Number.isInteger(opts.attackerDiceCount) || opts.attackerDiceCount < 1 || opts.attackerDiceCount > maxAttackerDice) {
+      throw new Error(`Invalid attacker dice count: must be 1-${maxAttackerDice}`)
+    }
+    attackerDiceCount = opts.attackerDiceCount
+  }
   const defenderDiceCount = Math.min(MAX_DEFENDER_DICE, toTerritory.armies)
 
   const attackerDice = rollDice(attackerDiceCount)
@@ -117,8 +142,18 @@ export function executeAttack(game: GameState, fromTerritoryId: string, toTerrit
 
   const { attackerLosses, defenderLosses } = calculateAttackResult(attackerDice, defenderDice)
 
+  if (opts?.outcome) {
+    opts.outcome.attackerDice = attackerDice
+    opts.outcome.defenderDice = defenderDice
+    opts.outcome.attackerLosses = attackerLosses
+    opts.outcome.defenderLosses = defenderLosses
+    opts.outcome.attackerDiceCount = attackerDiceCount
+    opts.outcome.defenderDiceCount = defenderDiceCount
+  }
+
   const defenderArmiesLeft = toTerritory.armies - defenderLosses
   const conquered = defenderArmiesLeft <= 0
+  if (opts?.outcome) opts.outcome.conquered = conquered
 
   const newTerritories = game.territories.map(t => {
     if (t.id === fromTerritoryId) {
@@ -137,19 +172,32 @@ export function executeAttack(game: GameState, fromTerritoryId: string, toTerrit
     return t
   })
 
-  // Check for game over
+  // Mark players eliminated when they lose their last territory
+  const newPlayers = game.players.map(p => {
+    if (p.isActive !== false && p.id !== player.id && !newTerritories.some(t => t.ownerId === p.id)) {
+      return { ...p, isActive: false }
+    }
+    return p
+  })
+
+  // Check for game over: one owner of everything, or one active player left standing
   const territoryOwners = new Set(newTerritories.map(t => t.ownerId))
-  if (territoryOwners.size === 1) {
+  const activePlayers = newPlayers.filter(p => p.isActive !== false)
+  if (territoryOwners.size === 1 || activePlayers.length === 1) {
     return {
       ...game,
+      players: newPlayers,
       territories: newTerritories,
       status: 'finished',
-      winner: player.id,
+      winner: territoryOwners.size === 1
+        ? player.id
+        : activePlayers[0].id,
     }
   }
 
   return {
     ...game,
+    players: newPlayers,
     territories: newTerritories,
   }
 }
@@ -254,23 +302,62 @@ function calculateReinforcements(game: GameState, playerId: string): number {
   if (!player) return 0
 
   const playerTerritories = game.territories.filter(t => t.ownerId === playerId)
-  
+
   // Base reinforcements (minimum 3)
   let reinforcements = Math.max(3, Math.floor(playerTerritories.length / 3))
 
-  // Continent bonuses
-  for (const [continent, bonus] of Object.entries(CONTINENT_BONUSES)) {
-    const continentTerritories = INITIAL_TERRITORIES.filter(t => t.continent === continent)
-    const ownedInContinent = playerTerritories.filter(pt => 
-      continentTerritories.some(ct => ct.id === pt.id)
+  // Continent bonuses from the game's map
+  const map = getMap(game.mapId)
+  for (const continent of map.continents) {
+    const continentTerritoryIds = new Set(
+      map.territories.filter(t => t.continent === continent.name).map(t => t.id)
     )
-    
-    if (ownedInContinent.length === continentTerritories.length) {
-      reinforcements += bonus
+    const ownedInContinent = playerTerritories.filter(pt => continentTerritoryIds.has(pt.id))
+    if (ownedInContinent.length === continentTerritoryIds.size && continentTerritoryIds.size > 0) {
+      reinforcements += continent.bonus
     }
   }
 
   return reinforcements
+}
+
+export function executeResign(game: GameState, playerId: number): GameState {
+  const player = game.players.find(p => p.farcasterFid === playerId)
+  if (!player) throw new Error('Player not found')
+  if (game.status !== 'active') throw new Error('Game is not active')
+
+  const newPlayers = game.players.map(p =>
+    p.id === player.id ? { ...p, isActive: false } : p
+  )
+  const activePlayers = newPlayers.filter(p => p.isActive !== false)
+
+  if (activePlayers.length <= 1) {
+    return {
+      ...game,
+      players: newPlayers,
+      status: 'finished',
+      winner: activePlayers[0]?.id,
+    }
+  }
+
+  // If it was the resigning player's turn, hand off to the next active player
+  if (player.id === game.currentPlayerId) {
+    const currentIndex = newPlayers.findIndex(p => p.id === player.id)
+    let nextIndex = (currentIndex + 1) % newPlayers.length
+    let attempts = 0
+    while (newPlayers[nextIndex].isActive === false && attempts < newPlayers.length) {
+      nextIndex = (nextIndex + 1) % newPlayers.length
+      attempts++
+    }
+    return {
+      ...game,
+      players: newPlayers,
+      currentPlayerId: newPlayers[nextIndex].id,
+      phase: 'placement',
+    }
+  }
+
+  return { ...game, players: newPlayers }
 }
 
 export function executeAdvancePhase(game: GameState, playerId: number): GameState {
@@ -294,10 +381,24 @@ export function executeEndTurn(game: GameState, playerId: number): GameState {
     throw new Error('Not your turn')
   }
 
-  // Move to next player
+  // Move to next ACTIVE player (eliminated players are skipped)
   const currentPlayerIndex = game.players.findIndex(p => p.id === game.currentPlayerId)
-  const nextPlayerIndex = (currentPlayerIndex + 1) % game.players.length
+  let nextPlayerIndex = (currentPlayerIndex + 1) % game.players.length
+  let attempts = 0
+  while (game.players[nextPlayerIndex].isActive === false && attempts < game.players.length) {
+    nextPlayerIndex = (nextPlayerIndex + 1) % game.players.length
+    attempts++
+  }
   const nextPlayer = game.players[nextPlayerIndex]
+
+  // Nobody else is active — current player is the last one standing
+  if (nextPlayer.isActive === false || nextPlayer.id === player.id) {
+    return {
+      ...game,
+      status: 'finished',
+      winner: player.id,
+    }
+  }
 
   // Calculate reinforcements for next player
   const reinforcements = calculateReinforcements(game, nextPlayer.id)
