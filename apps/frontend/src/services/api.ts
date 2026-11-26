@@ -19,6 +19,12 @@ export const apiClient = {
     return response.data
   },
 
+  // One-tap solo game: create + fill with bots + start (short timer)
+  async quickStartBotGame(farcasterFid: number, botCount = 2): Promise<LobbyGame> {
+    const response = await axios.post(`${API_BASE_URL}/games/quick-start`, { farcasterFid, botCount })
+    return response.data
+  },
+
   async listOpenGames(): Promise<LobbyGame[]> {
     const response = await axios.get(`${API_BASE_URL}/games/open`)
     return response.data

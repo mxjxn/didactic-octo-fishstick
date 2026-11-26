@@ -15,6 +15,7 @@ const MOVE_ICONS: Record<string, string> = {
   eliminated: '💀',
   reset_turn: '↩️',
   resigned: '🏳️',
+  bot_converted: '🤖',
 }
 
 function formatMove(entry: ActivityEntry, territoryNames: Record<string, string>): string {
@@ -42,6 +43,8 @@ function formatMove(entry: ActivityEntry, territoryNames: Record<string, string>
       return `joined${entry.detail === 'bot' ? ' (bot)' : ''}`
     case 'eliminated':
       return `was eliminated`
+    case 'bot_converted':
+      return entry.detail || 'was replaced by a bot'
     default:
       return entry.moveType
   }

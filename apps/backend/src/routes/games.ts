@@ -99,6 +99,26 @@ router.post('/join', requireAuth, async (req, res) => {
   }
 })
 
+// Quick-start a solo game vs bots (create + fill with bots + start, one call)
+router.post('/quick-start', requireAuth, async (req, res) => {
+  try {
+    const game = await gameService.quickStartBotGame(req.farcasterFid!, req.body.botCount, req.body.turnTimerHours)
+    // Log start
+    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    if (player) {
+      await gameService.logMove(game.id, player.id, player.username, 'start_game', {
+        detail: `solo vs ${game.players.filter(p => p.isBot).length} bots`,
+      })
+    }
+    res.json(game)
+  } catch (error) {
+    console.error('Error quick-starting game:', error)
+    const msg = error instanceof Error ? error.message : 'Failed to quick-start game'
+    const status = msg.includes('one game at a time') ? 409 : 400
+    res.status(status).json({ error: msg })
+  }
+})
+
 // Get game state (no auth — discoverable)
 router.get('/:gameId', async (req, res) => {
   try {

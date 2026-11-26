@@ -86,6 +86,19 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     }
   }
 
+  const handleQuickStartBots = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const game = await apiClient.quickStartBotGame(fid)
+      onGameJoined(game)
+    } catch (err: unknown) {
+      setError(errMsg(err, 'Failed to start a bot game'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleShowOpen = async () => {
     setLoading(true)
     setError('')
@@ -136,6 +149,14 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
           disabled={loading}
         >
           Quick Play
+        </button>
+
+        <button
+          className="lobby-btn secondary"
+          onClick={handleQuickStartBots}
+          disabled={loading}
+        >
+          ⚔️ Play vs Bots
         </button>
 
         <div className="lobby-join">

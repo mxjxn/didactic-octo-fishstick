@@ -48,6 +48,8 @@ model Player {
   color         String
   armiesToPlace Int      @default(0)
   isActive      Boolean  @default(true)
+  skippedTurns   Int      @default(0)   // consecutive expired turns (abandonment tracking)
+  convertedToBot Boolean @default(false) // seat handed to a bot general after N missed turns
   createdAt     DateTime @default(now()) // first player = creator (host-cap rule)
 
   game          Game     @relation(fields: [gameId], references: [id])

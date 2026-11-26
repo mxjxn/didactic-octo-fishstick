@@ -23,6 +23,7 @@ const MINIAPP_URL = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
 
 const DEFAULT_TURN_HOURS = 24
 const MAX_TURN_HOURS = 48
+const ABANDON_SKIP_LIMIT = 3 // consecutive expired turns before the seat goes to a bot
 
 const COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']
 
@@ -57,7 +58,7 @@ type DbGame = {
   mapId: string
   turnNumber?: number
   turnStartState?: string | null
-  players: { id: string; userId: string; color: string; armiesToPlace: number; isActive: boolean; user: { farcasterFid: number; username: string } }[]
+  players: { id: string; userId: string; color: string; armiesToPlace: number; isActive: boolean; skippedTurns: number; convertedToBot: boolean; user: { farcasterFid: number; username: string } }[]
   territories: { id: string; name: string; continent: string; ownerId: string; armies: number }[]
 }
 
@@ -77,7 +78,7 @@ function dbToGameState(game: DbGame): GameState {
       color: p.color,
       armiesToPlace: p.armiesToPlace,
       isActive: p.isActive,
-      isBot: isBotFid(p.user.farcasterFid),
+      isBot: p.convertedToBot === true || isBotFid(p.user.farcasterFid),
     })),
     territories: game.territories.map(t => ({
       id: t.name,          // game-logic uses name as id
@@ -357,7 +358,7 @@ export class GameService {
     if (state.status !== 'active') return null
 
     const currentPlayer = state.players.find(p => p.id === state.currentPlayerId)
-    if (!currentPlayer || !isBotFid(currentPlayer.farcasterFid)) return null
+    if (!currentPlayer || !currentPlayer.isBot) return null
 
     // Save before state for feed logging
     const beforeState = JSON.parse(JSON.stringify(state)) as GameState
@@ -420,12 +421,42 @@ export class GameService {
     // If first player is a bot, auto-advance
     if (freshState.currentPlayerId) {
       const firstPlayer = freshState.players.find(p => p.id === freshState.currentPlayerId)
-      if (firstPlayer && isBotFid(firstPlayer.farcasterFid)) {
+      if (firstPlayer?.isBot) {
         setTimeout(() => this.runBotTurn(gameId), 1000)
       }
     }
 
     return result
+  }
+
+  // Quick-start a solo game: create (or reuse the waiting game they host),
+  // fill with bots, and start — one tap, short timer.
+  async quickStartBotGame(farcasterFid: number, botCount = 2, turnTimerHours = 1): Promise<ServerGame> {
+    const bots = Math.max(1, Math.min(botCount || 2, 3))
+    const hours = Math.min(Math.max(turnTimerHours || 1, 1), MAX_TURN_HOURS)
+    // createGame re-enters a waiting game they host (idempotent) or throws
+    // the host-cap error if they host an active game — both surfacing to the UI.
+    let game = await this.createGame(farcasterFid, hours)
+    let botsPresent = game.players.filter(p => p.isBot).length
+    while (botsPresent < bots) {
+      game = await this.addBot(game.id, farcasterFid)
+      const next = game.players.filter(p => p.isBot).length
+      if (next === botsPresent) break // addBot made no progress (full lobby?) — don't loop
+      botsPresent = next
+    }
+    return this.startGame(game.id, farcasterFid)
+  }
+
+  // Player took a real action — clear their consecutive-miss counter
+  private async clearSkips(gameId: string, fid: number): Promise<void> {
+    try {
+      await prisma.player.updateMany({
+        where: { gameId, user: { farcasterFid: fid } },
+        data: { skippedTurns: 0 },
+      })
+    } catch (err) {
+      console.error(`[skips] Failed to clear skips for fid=${fid} in game ${gameId}:`, err)
+    }
   }
 
   async listOpenGames(): Promise<ServerGame[]> {
@@ -467,6 +498,7 @@ export class GameService {
     const outcome: AttackOutcome = { attackerDice: [], defenderDice: [], attackerLosses: 0, defenderLosses: 0, conquered: false, attackerDiceCount: 0, defenderDiceCount: 0 }
     const updated = executeAttack(state, fromTerritoryId, toTerritoryId, playerId, { attackerDiceCount, outcome })
     await this.saveGameState(gameId, updated)
+    await this.clearSkips(gameId, playerId)
     return { ...gameStateToServerGame(updated, game), lastAttack: outcome }
   }
 
@@ -481,6 +513,7 @@ export class GameService {
     const { game, state } = await this.loadGameState(gameId)
     const updated = executeFortify(state, fromTerritoryId, toTerritoryId, armies, playerId)
     await this.saveGameState(gameId, updated)
+    await this.clearSkips(gameId, playerId)
     return gameStateToServerGame(updated, game)
   }
 
@@ -488,6 +521,7 @@ export class GameService {
     const { game, state } = await this.loadGameState(gameId)
     const updated = executePlaceArmies(state, territoryId, armies, playerId)
     await this.saveGameState(gameId, updated)
+    await this.clearSkips(gameId, playerId)
     return gameStateToServerGame(updated, game)
   }
 
@@ -495,6 +529,7 @@ export class GameService {
     const { game, state } = await this.loadGameState(gameId)
     const updated = executeAdvancePhase(state, playerId)
     await this.saveGameState(gameId, updated, game.turnExpiresAt || null)
+    await this.clearSkips(gameId, playerId)
     return gameStateToServerGame(updated, game)
   }
 
@@ -504,15 +539,16 @@ export class GameService {
     const expiresAt = setTurnExpiry(game)
     await this.saveGameState(gameId, updated, expiresAt)
     await this.snapshotTurn(gameId, updated, (game.turnNumber || 0) + 1)
+    await this.clearSkips(gameId, playerId)
 
     // Notify next player it's their turn
-    const nextFid = this.getNextPlayerFid(updated)
-    if (nextFid) {
-      // Auto-advance bot turns immediately
-      if (isBotFid(nextFid) && updated.status === 'active') {
+    const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
+    if (nextPlayer && updated.status === 'active') {
+      // Auto-advance bot turns immediately (real or converted bots)
+      if (nextPlayer.isBot) {
         setTimeout(() => this.runBotTurn(gameId), 500) // Small delay for UX
       } else {
-        this.sendTurnNotification(nextFid).catch(err =>
+        this.sendTurnNotification(nextPlayer.farcasterFid).catch(err =>
           console.error(`[notify] Failed to send notification for game ${gameId}:`, err)
         )
       }
@@ -534,6 +570,7 @@ export class GameService {
     if (snap.currentPlayerId !== state.currentPlayerId) throw new Error('Snapshot does not belong to the current player')
 
     await this.saveGameState(gameId, snap)
+    await this.clearSkips(gameId, farcasterFid)
     const { state: fresh, game: freshGame } = await this.loadGameState(gameId)
     return gameStateToServerGame(fresh, freshGame)
   }
@@ -690,14 +727,40 @@ export class GameService {
           const { state } = await this.loadGameState(game.id)
           if (!state.currentPlayerId) continue
 
-          const currentFid = state.players.find(p => p.id === state.currentPlayerId)?.farcasterFid
-          if (currentFid === undefined) continue
+          const currentPlayer = state.players.find(p => p.id === state.currentPlayerId)
+          if (!currentPlayer) continue
+          const currentFid = currentPlayer.farcasterFid
 
-          // Bots shouldn't expire — just advance them
-          if (isBotFid(currentFid)) {
+          // Bots (real or converted) shouldn't expire — just advance them
+          if (currentPlayer.isBot) {
             await this.runBotTurn(game.id)
             console.log(`[timer] Auto-advanced bot fid=${currentFid} in game ${game.id}`)
             continue
+          }
+
+          // Track consecutive missed turns; after N, hand the seat to a bot general
+          const dbPlayer = await prisma.player.findFirst({
+            where: { gameId: game.id, user: { farcasterFid: currentFid } },
+          })
+          if (dbPlayer) {
+            const skips = dbPlayer.skippedTurns + 1
+            if (skips >= ABANDON_SKIP_LIMIT) {
+              await prisma.player.update({
+                where: { id: dbPlayer.id },
+                data: { skippedTurns: skips, convertedToBot: true },
+              })
+              await this.logMove(game.id, dbPlayer.id, currentPlayer.username, 'bot_converted', {
+                detail: `missed ${skips} turns — a bot general is taking over`,
+              })
+              console.log(`[timer] fid=${currentFid} missed ${skips} turns in game ${game.id} — converting to bot`)
+              await this.runBotTurn(game.id)
+              continue
+            }
+            await prisma.player.update({
+              where: { id: dbPlayer.id },
+              data: { skippedTurns: skips },
+            })
+            console.log(`[timer] Auto-skipped turn for fid=${currentFid} in game ${game.id} (miss ${skips}/${ABANDON_SKIP_LIMIT})`)
           }
 
           // Auto-skip: end the turn for the expired player
@@ -706,15 +769,17 @@ export class GameService {
           await this.saveGameState(game.id, updated, expiresAt)
           await this.snapshotTurn(game.id, updated, (game.turnNumber || 0) + 1)
 
-          // Notify next player
-          const nextFid = this.getNextPlayerFid(updated)
-          if (nextFid) {
-            this.sendTurnNotification(nextFid).catch(err =>
-              console.error(`[notify] Failed after auto-skip in game ${game.id}:`, err)
-            )
+          // Notify next player (bots auto-advance instead)
+          const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
+          if (nextPlayer && updated.status === 'active') {
+            if (nextPlayer.isBot) {
+              setTimeout(() => this.runBotTurn(game.id), 500)
+            } else {
+              this.sendTurnNotification(nextPlayer.farcasterFid).catch(err =>
+                console.error(`[notify] Failed after auto-skip in game ${game.id}:`, err)
+              )
+            }
           }
-
-          console.log(`[timer] Auto-skipped turn for fid=${currentFid} in game ${game.id}`)
         } catch (err) {
           console.error(`[timer] Error auto-skipping game ${game.id}:`, err)
         }
