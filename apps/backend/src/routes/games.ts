@@ -238,6 +238,21 @@ router.post('/:gameId/fortify', requireAuth, async (req, res) => {
   }
 })
 
+// Post-conquest occupation: move extra armies into a territory conquered this turn
+router.post('/:gameId/occupy', requireAuth, async (req, res) => {
+  try {
+    const { gameId } = req.params
+    const { fromTerritoryId, toTerritoryId, armies } = req.body
+    const fid = req.farcasterFid!
+
+    const result = await gameService.occupy(gameId, fromTerritoryId, toTerritoryId, armies, fid)
+    res.json(result)
+  } catch (error) {
+    console.error('Error occupying:', error)
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Occupation failed' })
+  }
+})
+
 // Place armies
 router.post('/:gameId/place-armies', requireAuth, async (req, res) => {
   try {

@@ -14,6 +14,7 @@ import {
   generateBotUsername,
   executeAdvancePhase,
   executeResign,
+  executeOccupy,
   AttackOutcome,
 } from '@farcaster-risk/game-logic'
 import { getMap, mapHas } from '@farcaster-risk/maps'
@@ -373,12 +374,11 @@ export class GameService {
     await this.logBotMoves(gameId, currentPlayer.farcasterFid, currentPlayer.username, beforeState, updated)
     await this.logMove(gameId, currentPlayer.id, currentPlayer.username, 'end_turn')
 
-    // If next player is also a bot, they'll be auto-advanced on next timer tick
+    // If next player is also a bot, chain their turn immediately (converted bots included)
     const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
-    if (nextPlayer && isBotFid(nextPlayer.farcasterFid) && updated.status === 'active') {
-      if (updated.players.some(p => !isBotFid(p.farcasterFid) && p.isActive !== false)) {
-        // There's at least one human, schedule next bot turn on next tick
-      }
+    if (nextPlayer?.isBot && updated.status === 'active') {
+      setTimeout(() => this.runBotTurn(gameId).catch(err =>
+        console.error(`[bot] Chained bot turn failed for ${gameId}:`, err)), 500)
     }
 
     const { state: fresh, game: freshGame } = await this.loadGameState(gameId)
@@ -391,7 +391,7 @@ export class GameService {
     if (state.status !== 'active') return false
 
     const currentPlayer = state.players.find(p => p.id === state.currentPlayerId)
-    if (!currentPlayer || !isBotFid(currentPlayer.farcasterFid)) return false
+    if (!currentPlayer || !currentPlayer.isBot) return false
 
     await this.runBotTurn(gameId)
     return true
@@ -422,7 +422,8 @@ export class GameService {
     if (freshState.currentPlayerId) {
       const firstPlayer = freshState.players.find(p => p.id === freshState.currentPlayerId)
       if (firstPlayer?.isBot) {
-        setTimeout(() => this.runBotTurn(gameId), 1000)
+        setTimeout(() => this.runBotTurn(gameId).catch(err =>
+          console.error(`[bot] Startup bot turn failed for ${gameId}:`, err)), 1000)
       }
     }
 
@@ -502,6 +503,24 @@ export class GameService {
     return { ...gameStateToServerGame(updated, game), lastAttack: outcome }
   }
 
+  // Post-conquest occupation: move extra armies from the attacker into the just-conquered territory
+  async occupy(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number, playerId: number): Promise<ServerGame> {
+    const { game, state } = await this.loadGameState(gameId)
+    const updated = executeOccupy(state, fromTerritoryId, toTerritoryId, armies, playerId)
+    await this.saveGameState(gameId, updated)
+    await this.clearSkips(gameId, playerId)
+    const mover = updated.players.find(p => p.farcasterFid === playerId)
+    if (mover) {
+      await this.logMove(gameId, mover.id, mover.username, 'occupy', {
+        fromTerritory: fromTerritoryId,
+        toTerritory: toTerritoryId,
+        armies,
+        detail: 'occupied',
+      })
+    }
+    return gameStateToServerGame(updated, game)
+  }
+
   async resignGame(gameId: string, playerId: number): Promise<ServerGame> {
     const { game, state } = await this.loadGameState(gameId)
     const updated = executeResign(state, playerId)
@@ -546,7 +565,8 @@ export class GameService {
     if (nextPlayer && updated.status === 'active') {
       // Auto-advance bot turns immediately (real or converted bots)
       if (nextPlayer.isBot) {
-        setTimeout(() => this.runBotTurn(gameId), 500) // Small delay for UX
+        setTimeout(() => this.runBotTurn(gameId).catch(err =>
+          console.error(`[bot] Chained bot turn failed for ${gameId}:`, err)), 500) // Small delay for UX
       } else {
         this.sendTurnNotification(nextPlayer.farcasterFid).catch(err =>
           console.error(`[notify] Failed to send notification for game ${gameId}:`, err)
@@ -703,6 +723,32 @@ export class GameService {
     this.timerInterval = setInterval(() => this.autoSkipExpiredTurns(), 30_000)
     // Don't prevent process exit
     if (this.timerInterval.unref) this.timerInterval.unref()
+    // Recover bot-turn chains lost to a restart: any active game sitting on a bot's
+    // turn gets advanced (runBotTurn no-ops if the turn already moved on).
+    void this.recoverStuckBotTurns()
+  }
+
+  private async recoverStuckBotTurns() {
+    try {
+      const active = await prisma.game.findMany({
+        where: { status: 'active' },
+        select: { id: true, currentPlayerId: true, players: { include: { user: true }, where: { isActive: true } } },
+      })
+      for (const g of active) {
+        const cur = g.players.find(p => p.id === g.currentPlayerId)
+        const isBot = cur && (cur.convertedToBot || isBotFid(cur.user.farcasterFid))
+        if (isBot) {
+          try {
+            await this.runBotTurn(g.id)
+            console.log(`[recover] Advanced bot turn in game ${g.id} after restart`)
+          } catch (err) {
+            console.error(`[recover] Failed to advance bot in game ${g.id}:`, err)
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[recover] Failed to scan for stuck bot turns:', err)
+    }
   }
 
   stopTurnTimer() {
@@ -773,7 +819,8 @@ export class GameService {
           const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
           if (nextPlayer && updated.status === 'active') {
             if (nextPlayer.isBot) {
-              setTimeout(() => this.runBotTurn(game.id), 500)
+              setTimeout(() => this.runBotTurn(game.id).catch(err =>
+                console.error(`[bot] Post-skip bot turn failed for ${game.id}:`, err)), 500)
             } else {
               this.sendTurnNotification(nextPlayer.farcasterFid).catch(err =>
                 console.error(`[notify] Failed after auto-skip in game ${game.id}:`, err)

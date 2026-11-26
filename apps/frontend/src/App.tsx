@@ -35,6 +35,7 @@ function App() {
   const [placementArmies, setPlacementArmies] = useState(1)
   const [attackDice, setAttackDice] = useState<number | null>(null) // null = max dice
   const [lastBattle, setLastBattle] = useState<AttackOutcome | null>(null)
+  const [occupyMove, setOccupyMove] = useState<{ fromId: string; toId: string; toName: string; max: number; count: number } | null>(null)
   const battleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Poll game state while playing — keeps the board fresh when others take their turns
@@ -224,6 +225,20 @@ function App() {
             if (battleTimer.current) clearTimeout(battleTimer.current)
             battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
           }
+          // Conquered: offer to march extra armies in (unless nothing left to move)
+          if (updated.lastAttack?.conquered) {
+            const fromAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === fromTerritory.id)
+            const toAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === territoryId)
+            if (fromAfter && toAfter && fromAfter.armies > 1) {
+              setOccupyMove({
+                fromId: fromAfter.id,
+                toId: toAfter.id,
+                toName: toAfter.name,
+                max: fromAfter.armies - 1,
+                count: fromAfter.armies - 1,
+              })
+            }
+          }
           fetchFeed(gameState.id)
           setSelectedTerritory(null)
           setAttackDice(null)
@@ -273,8 +288,23 @@ function App() {
     }
   }
 
+  const handleOccupyConfirm = async () => {
+    if (!gameState || !occupyMove) return
+    try {
+      const updated = await apiClient.occupy(gameState.id, occupyMove.fromId, occupyMove.toId, occupyMove.count)
+      setGameState(updated)
+      fetchFeed(gameState.id)
+    } catch (err) {
+      console.error('Occupation failed:', err)
+    }
+    setOccupyMove(null)
+  }
+
+  const handleOccupyStay = () => setOccupyMove(null)
+
   const handleAdvancePhase = async () => {
     if (!gameState) return
+    setOccupyMove(null)
     try {
       const updated = await apiClient.advancePhase(gameState.id)
       setGameState(updated)
@@ -287,6 +317,7 @@ function App() {
 
   const handleEndTurn = async () => {
     if (!gameState) return
+    setOccupyMove(null)
     try {
       const updated = await apiClient.endTurn(gameState.id)
       setGameState(updated)
@@ -306,6 +337,7 @@ function App() {
       setSelectedTerritory(null)
       setAttackDice(null)
       setLastBattle(null)
+      setOccupyMove(null)
       fetchFeed(gameState.id)
     } catch (error) {
       console.error('Reset turn failed:', error)
@@ -470,6 +502,22 @@ function App() {
         )}
             {gameState.phase === 'attack' && (
               <>
+                {occupyMove && (
+                  <div className="occupy-row">
+                    <span className="occupy-label">Into {occupyMove.toName}:</span>
+                    <button
+                      className="dice-btn"
+                      onClick={() => setOccupyMove({ ...occupyMove, count: Math.max(1, occupyMove.count - 1) })}
+                    >−</button>
+                    <span className="occupy-count">{occupyMove.count}</span>
+                    <button
+                      className="dice-btn"
+                      onClick={() => setOccupyMove({ ...occupyMove, count: Math.min(occupyMove.max, occupyMove.count + 1) })}
+                    >+</button>
+                    <button className="occupy-go" onClick={handleOccupyConfirm}>Move</button>
+                    <button className="occupy-stay" onClick={handleOccupyStay}>Stay</button>
+                  </div>
+                )}
                 {selectedTerritory && selBordersEnemy && maxDiceForSelection > 1 && (
                   <div className="dice-choice">
                     <span className="dice-label">Dice:</span>

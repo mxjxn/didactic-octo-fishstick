@@ -357,3 +357,60 @@ test('executeResign when only one active player remains finishes game', () => {
   assert.equal(next.status, 'finished')
   assert.equal(next.winner, 'p2')
 })
+
+// --- Occupation (post-conquest advance) ---
+
+const { executeOccupy } = require('../dist')
+
+// Conquer b1 with max dice (stubbed 6,6,6 vs 1) — conquest auto-moves attackerDiceCount armies
+function conqueredState() {
+  const game = twoPlayerState()
+  const restore = stubRandom([0.99, 0.99, 0.99, 0.0])
+  const after = executeAttack(game, 'a1', 'b1', P1_FID)
+  restore()
+  return after // a1: 3 armies, b1: p1-owned with 3
+}
+
+test('conquest moves exactly attackerDiceCount armies into the won territory', () => {
+  const after = conqueredState()
+  assert.equal(after.territories.find(t => t.id === 'a1').armies, 3)
+  const b1 = after.territories.find(t => t.id === 'b1')
+  assert.equal(b1.ownerId, 'p1')
+  assert.equal(b1.armies, 3)
+})
+
+test('executeOccupy moves chosen armies from attacker into conquered territory', () => {
+  const after = conqueredState()
+  const next = executeOccupy(after, 'a1', 'b1', 2, P1_FID)
+  assert.equal(next.territories.find(t => t.id === 'a1').armies, 1)
+  assert.equal(next.territories.find(t => t.id === 'b1').armies, 5)
+})
+
+test('executeOccupy caps armies at from-1', () => {
+  const after = conqueredState() // a1 has 3 -> max move 2
+  assert.throws(() => executeOccupy(after, 'a1', 'b1', 3, P1_FID), /at most 2/)
+})
+
+test('executeOccupy rejects zero, negatives, and non-integers', () => {
+  const after = conqueredState()
+  assert.throws(() => executeOccupy(after, 'a1', 'b1', 0, P1_FID))
+  assert.throws(() => executeOccupy(after, 'a1', 'b1', -1, P1_FID))
+  assert.throws(() => executeOccupy(after, 'a1', 'b1', 1.5, P1_FID))
+})
+
+test('executeOccupy requires both territories owned by the mover', () => {
+  const game = twoPlayerState() // b1 still p2-owned
+  assert.throws(() => executeOccupy(game, 'a1', 'b1', 1, P1_FID), /must own both/i)
+})
+
+test('executeOccupy requires adjacency (no teleport-fortify)', () => {
+  const game = twoPlayerState()
+  game.territories.find(t => t.id === 'b2').ownerId = 'p1' // b2 not adjacent to a1
+  assert.throws(() => executeOccupy(game, 'a1', 'b2', 1, P1_FID), /not adjacent/i)
+})
+
+test('executeOccupy is attack-phase only and current-player only', () => {
+  const after = conqueredState()
+  assert.throws(() => executeOccupy({ ...after, phase: 'fortify' }, 'a1', 'b1', 1, P1_FID), /attack phase/i)
+  assert.throws(() => executeOccupy(after, 'a1', 'b1', 1, P2_FID), /Not your turn/)
+})

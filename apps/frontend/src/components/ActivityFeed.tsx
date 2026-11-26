@@ -16,6 +16,7 @@ const MOVE_ICONS: Record<string, string> = {
   reset_turn: '↩️',
   resigned: '🏳️',
   bot_converted: '🤖',
+  occupy: '🚩',
 }
 
 function formatMove(entry: ActivityEntry, territoryNames: Record<string, string>): string {
@@ -31,6 +32,8 @@ function formatMove(entry: ActivityEntry, territoryNames: Record<string, string>
     }
     case 'fortify':
       return `moved ${entry.armies} from ${from} to ${to}`
+    case 'occupy':
+      return `marched ${entry.armies} into ${to}`
     case 'reset_turn':
       return 'reset their turn'
     case 'resigned':

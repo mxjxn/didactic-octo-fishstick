@@ -83,6 +83,17 @@ export const apiClient = {
     return response.data
   },
 
+  // Occupy: after conquering, move extra armies from the attacker into the won territory
+  async occupy(gameId: string, fromTerritoryId: string, toTerritoryId: string, armies: number) {
+    const response = await axios.post(`${API_BASE_URL}/games/${gameId}/occupy`, {
+      fromTerritoryId,
+      toTerritoryId,
+      armies,
+      ...(devFid ? { farcasterFid: devFid } : {})
+    })
+    return response.data
+  },
+
   // End turn — auth determines player
   async endTurn(gameId: string) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/end-turn`, {

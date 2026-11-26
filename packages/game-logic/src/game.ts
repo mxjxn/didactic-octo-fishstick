@@ -247,6 +247,57 @@ export function executeFortify(game: GameState, fromTerritoryId: string, toTerri
   }
 }
 
+// Post-conquest occupation: move extra armies from the attacking territory
+// into a territory conquered earlier this turn (classic Risk "advance" step).
+export function executeOccupy(game: GameState, fromTerritoryId: string, toTerritoryId: string, armies: number, playerId: number): GameState {
+  const player = game.players.find(p => p.farcasterFid === playerId)
+  if (!player || player.id !== game.currentPlayerId) {
+    throw new Error('Not your turn')
+  }
+
+  if (game.phase !== 'attack') {
+    throw new Error('Occupation only happens during the attack phase')
+  }
+
+  const fromTerritory = game.territories.find(t => t.id === fromTerritoryId)
+  const toTerritory = game.territories.find(t => t.id === toTerritoryId)
+
+  if (!fromTerritory || !toTerritory) {
+    throw new Error('Territory not found')
+  }
+
+  if (fromTerritory.ownerId !== player.id || toTerritory.ownerId !== player.id) {
+    throw new Error('You must own both territories')
+  }
+
+  if (!fromTerritory.neighbors.includes(toTerritoryId)) {
+    throw new Error('Territories are not adjacent')
+  }
+
+  if (!Number.isInteger(armies) || armies < 1) {
+    throw new Error('Must move at least 1 army')
+  }
+
+  if (fromTerritory.armies <= armies) {
+    throw new Error(`Can move at most ${fromTerritory.armies - 1} armies`)
+  }
+
+  const newTerritories = game.territories.map(t => {
+    if (t.id === fromTerritoryId) {
+      return { ...t, armies: t.armies - armies }
+    }
+    if (t.id === toTerritoryId) {
+      return { ...t, armies: t.armies + armies }
+    }
+    return t
+  })
+
+  return {
+    ...game,
+    territories: newTerritories,
+  }
+}
+
 export function executePlaceArmies(game: GameState, territoryId: string, armies: number, playerId: number): GameState {
   const player = game.players.find(p => p.farcasterFid === playerId)
   if (!player || player.id !== game.currentPlayerId) {
