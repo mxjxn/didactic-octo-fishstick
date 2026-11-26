@@ -1,6 +1,6 @@
 # NetSiege UX Kanban
 
-Working board for the gameplay/UX improvement process. Cards reference `docs/ux-research.md` (G# = gameplay gap, U# = interface gap). Priorities: P0 = broken/rules-correctness, P1 = player-retention, P2 = polish/infrastructure. Effort: S/M/L. **Priorities are draft until external research merges.**
+Working board for the gameplay/UX improvement process. Cards reference `docs/ux-research.md` (G# = gameplay gap, U# = interface gap). Priorities: P0 = broken/rules-correctness, P1 = player-retention, P2 = polish, P3 = someday. Effort: S/M/L. **Priorities finalized from external research (Nov 26).**
 
 ---
 
@@ -10,31 +10,36 @@ _(nothing in flight — pick from Ready)_
 
 ## ▶️ Ready
 
-- **[UX-01] P0 · M · G2+U1 — Fortify correctness pass.** Enforce once-per-turn fortify (state flag + test); make fortify modal appear only in fortify phase (or move fortify intent into fortify phase UI); surface server errors as toasts while in there. _Evidence: game.ts:205-248, App.tsx:218-226._
-- **[UX-02] P1 · M · U2 — Map legibility on phone.** Options: (a) larger nodes + label size floor, (b) pinch/drag zoom+pan, (c) long-press territory → detail sheet. Needs Max's eye on direction before build. _Evidence: MapRenderer.tsx:104-145._
-- **[UX-03] P1 · L · G1 — Risk cards & set trading.** Plan §3: territory deck, earn on conquest, 3-card sets, fixed-8 or incrementing values; hand UI in placement. The big retention feature every competitor has.
-- **[UX-04] P1 · M · G3 — Faster win conditions.** Capitals or 24-territory objective (plan §2.1). Cuts multi-hour endgame slogs.
+- **[UX-01] P0 · M · G2+U1 — Fortify correctness pass.** Enforce once-per-turn fortify (state flag + tests); adopt **chained** fortify as default (one move through owned-connected path — the field's classic default, Conquer Club's most popular option); fortify UI only in fortify phase (kill the attack-phase modal trap); error toasts while in there. _Evidence: game.ts:205-248, App.tsx:218-226._
+- **[UX-02] P1 · M · U2 — Map legibility on phone.** Zoom/pan on the SVG + minimum effective label size (RGD ships UI-scale and name toggles for exactly this). Direction needs Max's eye: (a) pinch/zoom, (b) bigger nodes + labels, (c) long-press detail sheet. _Evidence: MapRenderer.tsx:104-145._
+- **[UX-03] P1 · L · G1 — Risk cards & set trading.** Research-validated design: territory deck, 3-card sets (3-same / 3-different), earn on conquest, **5-card hand cap with forced trade**, auto-detected tradable sets with badge + one-tap trade, escalating values 4,6,8,10... cap 20 (CC's proven default) or fixed-8 (plan §3). Retention dial on every platform.
+- **[UX-04] P1 · M · G3 — Bounded games.** Turn limit option + capitals/territory-objective win conditions (plan §2.1). Research: "There needs to be a turn limit option" + BGG "too long for the diversity of actions." Cuts multi-hour endgame slogs.
+- **[UX-05] P1 · S · U4 — Error toasts.** Wrap api calls; replace console.error paths. Misclick feedback is a top-3 player complaint field-wide.
 
 ## 📋 Backlog
 
-- **[UX-05] P1 · S · U4 — Error toasts.** Wrap api calls; small toast system; replace console.error paths in App.tsx.
-- **[UX-06] P1 · M · U3 — Onboarding primer.** First-visit rules card (phases, dice, win condition); phase hints during first game.
-- **[UX-07] P2 · S · U8 — Confirm dialogs** for End Attack / End Turn / Resign (or a 3s "tap again" pattern instead of modal).
-- **[UX-08] P2 · M · G5 — Blitz attack.** "Attack until captured / stop when attacker drops to N."
-- **[UX-09] P2 · S · U6 — NetSiege rebrand.** Title, package names, lobby copy (plan §1).
-- **[UX-10] P2 · L · U5 — Realtime updates (WS/SSE)** replacing 5s polling (plan §5). Polling is fine at current scale.
-- **[UX-11] P2 · M · U7 — Color-blind support.** Player-specific border patterns/dots on territory nodes.
-- **[UX-12] P2 · M · G4 — Map-defined player caps (up to 8).** Plan §2.4.
+- **[UX-06] P2 · M · U3 — Onboarding primer.** First-visit rules card (phases, dice, win condition); phase hints during first game. Phase confusion is a documented new-player pattern.
+- **[UX-07] P2 · S · U8 — Confirm guards** on End Attack / End Turn / Resign (3s "tap again" pattern, not modals — RGD's modal-free speed is the lesson).
+- **[UX-08] P2 · M · G5 — Blitz attack.** Auto-attack until captured, **safety floor at 3 attackers** (CC's Auto-Assault pattern), explicit confirm guard (accidental blitz = documented game-loser).
+- **[UX-09] P2 · M · U7 — Colorblind: per-player shapes.** Distinct node shapes per player, same glyph shown in player dash chips (the exact request r/Risk makes of RGD; our dash already provides the "portrait" side).
+- **[UX-10] P2 · S · U6 — NetSiege rebrand.** Title, package names, lobby copy (plan §1).
+- **[UX-11] P2 · S — Game-started notification.** Warzone's documented complaint; we only notify on turns. Add start alert for invite games.
+- **[UX-12] P2 · L · U5 — Realtime updates (WS/SSE)** replacing 5s polling (plan §5). Polling is fine at current scale.
+- **[UX-13] P2 · M · G4 — Map-defined player caps (up to 8).** Plan §2.4.
+- **[UX-14] P3 · M — Dice transparency.** Cumulative battle stats / per-game dice log visible to all players (counters "rigged dice" perception — the recurring complaint everywhere).
+- **[UX-15] P3 · L — Attack queue.** Plan a sequence of attacks, client auto-executes (explicit r/Risk request; heavy).
+- **[UX-16] P3 · M — Log visualizer.** Click feed entry → map state at that moment (D12's praised re-entry aid).
 
 ## ✅ Shipped (Nov 26)
 
 - Adjacency connection lines: visible, data-driven, selection highlight, toggle (alaska-kamchatka wrap stubs).
 - Player dash: color chips, you-marker, turn ring, live army/territory counts.
-- Post-conquest occupy stepper.
+- Post-conquest occupy stepper (RGD-equivalent must-move, without the mandatory-slider friction).
 - Mobile overflow fixes (wrap, truncation, phone padding).
-- One-tap quick-start vs bots (1h timer); abandoned-player → bot conversion.
-- Reset Turn undo; async dashboard; turn notifications.
+- One-tap quick-start vs bots (1h timer); abandoned-player → bot conversion (competitive vs CC/D12/Warzone abandonment handling).
+- Reset Turn undo (RGD lacks it; players beg for it).
+- Async dashboard; spectating after elimination (RGD boots); turn notifications; zero monetization.
 
 ---
 
-_Kanban hygiene: cards move only with commits (git is the referee). New cards from research findings get IDs continuing the sequence._
+_Kanban hygiene: cards move only with commits (git is the referee). New cards continue the ID sequence._
