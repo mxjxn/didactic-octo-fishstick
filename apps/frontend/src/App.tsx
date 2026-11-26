@@ -118,23 +118,9 @@ function App() {
       }).catch(() => {})
     } else if (code && context.user?.fid && context.user.fid > 0) {
       handleJoinByCode(code, context.user.fid)
-    } else {
-      // Auto-resume: check localStorage for last game
-      const savedGameId = localStorage.getItem('netsiege_gameId')
-      if (savedGameId && context.user?.fid && context.user.fid > 0) {
-        apiClient.getGame(savedGameId).then(game => {
-          if (game.status !== 'finished') {
-            setGameState(game)
-            setView('playing')
-            fetchFeed(savedGameId)
-          } else {
-            localStorage.removeItem('netsiege_gameId')
-          }
-        }).catch(() => {
-          localStorage.removeItem('netsiege_gameId')
-        })
-      }
     }
+    // No auto-resume from localStorage — the lobby stays put and the
+    // Dashboard lists running games with explicit Resume buttons.
   }, [isReady, context])
 
   const handleJoinByCode = async (code: string, fid: number) => {
@@ -153,7 +139,6 @@ function App() {
   }
 
   const handleGameJoined = (game: LobbyGame) => {
-    localStorage.setItem('netsiege_gameId', game.id)
     if (game.status === 'waiting') {
       setLobbyGame(game)
       setView('waiting')
@@ -165,14 +150,12 @@ function App() {
   }
 
   const handleGameStarted = (game: GameState) => {
-    localStorage.setItem('netsiege_gameId', game.id)
     setGameState(game)
     setView('playing')
     fetchFeed(game.id)
   }
 
   const handleLeave = () => {
-    localStorage.removeItem('netsiege_gameId')
     setLobbyGame(null)
     setGameState(null)
     setFeedEntries([])
