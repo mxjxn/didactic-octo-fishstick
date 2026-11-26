@@ -362,9 +362,11 @@ test('executeResign when only one active player remains finishes game', () => {
 
 const { executeOccupy } = require('../dist')
 
-// Conquer b1 with max dice (stubbed 6,6,6 vs 1) — conquest auto-moves attackerDiceCount armies
+// Conquer b1 with max dice (stubbed 6,6,6 vs 1) — conquest auto-moves attackerDiceCount armies.
+// b1 must hold exactly 1 army so the defender rolls one die and the stub covers every roll.
 function conqueredState() {
   const game = twoPlayerState()
+  game.territories.find(t => t.id === 'b1').armies = 1
   const restore = stubRandom([0.99, 0.99, 0.99, 0.0])
   const after = executeAttack(game, 'a1', 'b1', P1_FID)
   restore()
