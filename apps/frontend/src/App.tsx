@@ -36,6 +36,15 @@ function App() {
   const [attackDice, setAttackDice] = useState<number | null>(null) // null = max dice
   const [lastBattle, setLastBattle] = useState<AttackOutcome | null>(null)
   const [occupyMove, setOccupyMove] = useState<{ fromId: string; toId: string; toName: string; max: number; count: number } | null>(null)
+  const [showLinks, setShowLinks] = useState(() => localStorage.getItem('netsiege_showLinks') !== '0')
+
+  const toggleLinks = () => {
+    setShowLinks(prev => {
+      const next = !prev
+      localStorage.setItem('netsiege_showLinks', next ? '1' : '0')
+      return next
+    })
+  }
   const battleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Poll game state while playing — keeps the board fresh when others take their turns
@@ -446,16 +455,27 @@ function App() {
           <div className="eliminated-banner">💀 You were eliminated — spectating</div>
         )}
 
-        <MapRenderer
-          mapDef={CLASSIC_RISK_MAP}
-          territories={gameState.territories}
-          players={gameState.players}
-          currentPlayerId={gameState.currentPlayerId}
-          selectedTerritory={selectedTerritory}
-          onTerritoryClick={handleMapTerritoryClick}
-          phase={gameState.phase}
-          yourPlayerId={currentPlayer?.id}
-        />
+        <div className="map-wrap">
+          <MapRenderer
+            mapDef={CLASSIC_RISK_MAP}
+            territories={gameState.territories}
+            players={gameState.players}
+            currentPlayerId={gameState.currentPlayerId}
+            selectedTerritory={selectedTerritory}
+            onTerritoryClick={handleMapTerritoryClick}
+            phase={gameState.phase}
+            yourPlayerId={currentPlayer?.id}
+            showLinks={showLinks}
+          />
+          <button
+            className={`links-toggle ${showLinks ? '' : 'off'}`}
+            onClick={toggleLinks}
+            title={showLinks ? 'Hide connection lines' : 'Show connection lines'}
+            aria-label={showLinks ? 'Hide connection lines' : 'Show connection lines'}
+          >
+            🔗
+          </button>
+        </div>
 
         {lastBattle && (
           <div className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}>

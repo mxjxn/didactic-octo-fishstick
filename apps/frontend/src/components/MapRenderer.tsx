@@ -10,6 +10,7 @@ interface MapRendererProps {
   onTerritoryClick: (territoryId: string) => void
   phase: 'placement' | 'attack' | 'fortify'
   yourPlayerId?: string // player ID for placement highlighting
+  showLinks?: boolean // adjacency connection lines (toggleable)
 }
 
 const PLAYER_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c']
@@ -34,6 +35,7 @@ const MapRenderer = ({
   onTerritoryClick,
   phase,
   yourPlayerId,
+  showLinks = true,
 }: MapRendererProps) => {
   const { viewBox } = mapDef
   const padding = 30
@@ -58,26 +60,45 @@ const MapRenderer = ({
         />
       ))}
 
-      {/* Connection lines */}
-      <g className="connections" stroke="#444" strokeWidth={1} opacity={0.3}>
-        {mapDef.territories.map(def => {
-          const def2 = territoryDefMap.get(def.id)
-          if (!def2) return null
-          const x1 = scaleCoord(def2.x, 1000, viewBox.width, padding)
-          const y1 = scaleCoord(def2.y, 500, viewBox.height, padding)
-          return def.neighbors.map(neighborId => {
-            const nDef = territoryDefMap.get(neighborId)
-            if (!nDef) return null
-            // Only draw each connection once (avoid duplicates)
-            if (neighborId < def.id) return null
-            const x2 = scaleCoord(nDef.x, 1000, viewBox.width, padding)
-            const y2 = scaleCoord(nDef.y, 500, viewBox.height, padding)
-            return (
-              <line key={`${def.id}-${neighborId}`} x1={x1} y1={y1} x2={x2} y2={y2} />
-            )
-          })
-        })}
-      </g>
+      {/* Connection lines — drawn from mapDef.neighbors so they always match game adjacency.
+          Alaska↔Kamchatka wraps the board edge (a straight line would cross the whole map). */}
+      {showLinks && (
+        <g className="connections">
+          {mapDef.territories.map(def => {
+            const def2 = territoryDefMap.get(def.id)
+            if (!def2) return null
+            const x1 = scaleCoord(def2.x, 1000, viewBox.width, padding)
+            const y1 = scaleCoord(def2.y, 500, viewBox.height, padding)
+            return def.neighbors.map(neighborId => {
+              const nDef = territoryDefMap.get(neighborId)
+              if (!nDef) return null
+              // Only draw each connection once (avoid duplicates)
+              if (neighborId < def.id) return null
+              const x2 = scaleCoord(nDef.x, 1000, viewBox.width, padding)
+              const y2 = scaleCoord(nDef.y, 500, viewBox.height, padding)
+              const touchesSelection = selectedTerritory === def.id || selectedTerritory === neighborId
+              if (def.id === 'alaska' && neighborId === 'kamchatka') {
+                // Wrap link: two dashed stubs running off the left and right edges
+                const edgeL = 4
+                const edgeR = viewBox.width - 4
+                return (
+                  <g key={`${def.id}-${neighborId}`} className="connection-wrap">
+                    <line x1={x1} y1={y1} x2={edgeL} y2={y1} className={touchesSelection ? 'link-selected' : 'link'} strokeDasharray="5 4" />
+                    <line x1={x2} y1={y2} x2={edgeR} y2={y2} className={touchesSelection ? 'link-selected' : 'link'} strokeDasharray="5 4" />
+                  </g>
+                )
+              }
+              return (
+                <line
+                  key={`${def.id}-${neighborId}`}
+                  x1={x1} y1={y1} x2={x2} y2={y2}
+                  className={touchesSelection ? 'link-selected' : 'link'}
+                />
+              )
+            })
+          })}
+        </g>
+      )}
 
       {/* Territory nodes */}
       <g className="territories">
