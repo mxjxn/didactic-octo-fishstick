@@ -5,6 +5,7 @@ interface PlayerInfoProps {
   gameState: GameState
   isYourTurn: boolean
   turnExpiresAt?: string | null
+  yourPlayerId?: string
 }
 
 function formatRemaining(expiresAt: string | null | undefined): string | null {
@@ -17,48 +18,58 @@ function formatRemaining(expiresAt: string | null | undefined): string | null {
   return `${hours}h ${minutes % 60}m`
 }
 
-const PlayerInfo = ({ player, gameState, isYourTurn, turnExpiresAt }: PlayerInfoProps) => {
+const PlayerInfo = ({ player, gameState, isYourTurn, turnExpiresAt, yourPlayerId }: PlayerInfoProps) => {
   if (!player) return null
 
   const remaining = formatRemaining(turnExpiresAt)
   const winner = gameState.winner ? gameState.players.find(p => p.id === gameState.winner) : null
+  const activePlayer = gameState.players.find(p => p.id === gameState.currentPlayerId)
 
   return (
     <div className="player-info">
       <div className="player-info-top">
-        <h2>Player: {player.username}</h2>
+        <span className="turn-owner">
+          <span className="pdot" style={{ background: activePlayer?.color || '#555' }} />
+          {activePlayer && (
+            <>Turn: <strong>{yourPlayerId === activePlayer.id ? 'You' : activePlayer.username}</strong></>
+          )}
+          {isYourTurn && <span className="your-turn-flag">· your move</span>}
+        </span>
         {remaining && gameState.status === 'active' && (
           <span className={`turn-timer ${remaining === 'expired' ? 'expired' : ''}`}>
             ⏰ {remaining} left
           </span>
         )}
       </div>
-      <p>Phase: {gameState.phase}</p>
+      <p className="phase-line">Phase: {gameState.phase}</p>
       {gameState.status === 'finished' && winner && (
         <p style={{ color: '#fbbf24', fontWeight: 'bold' }}>🏆 {winner.username} wins!</p>
       )}
-      {isYourTurn ? (
-        <p style={{ color: '#4ade80', fontWeight: 'bold' }}>It's your turn!</p>
-      ) : (
-        <p>Waiting for other players...</p>
-      )}
 
-      <div className="all-players">
-        <h3>All Players:</h3>
+      {/* Player dash — color, armies, territories; your chip outlined, active chip ringed */}
+      <div className="player-dash">
         {gameState.players.map(p => {
-          const territories = gameState.territories.filter(t => t.ownerId === p.id).length
+          const owned = gameState.territories.filter(t => t.ownerId === p.id)
+          const armies = owned.reduce((s, t) => s + t.armies, 0)
+          const isYou = p.id === yourPlayerId
+          const isActive = p.id === gameState.currentPlayerId
           const eliminated = p.isActive === false && gameState.status === 'active'
           return (
-            <div key={p.id} style={{
-              color: p.id === gameState.currentPlayerId ? '#4ade80' : 'inherit',
-              padding: '0.5rem',
-              margin: '0.25rem 0',
-              opacity: eliminated ? 0.5 : 1
-            }}>
-              {p.username} {p.id === gameState.currentPlayerId && '(Current)'}
-              {eliminated && ' 💀'}
-              {p.isBot && ' 🤖'}
-              <span className="player-stats"> · {territories} territories</span>
+            <div
+              key={p.id}
+              className={`dash-chip ${isYou ? 'you' : ''} ${isActive ? 'active' : ''} ${eliminated ? 'out' : ''}`}
+              style={{ ['--pc' as string]: p.color }}
+            >
+              <span className="pdot" style={{ background: p.color }} />
+              <span className="pname">{isYou ? 'You' : p.username}</span>
+              {p.isBot && <span className="pbadge">🤖</span>}
+              {eliminated && <span className="pbadge">💀</span>}
+              <span className="pstats">
+                {armies}⚔ · {owned.length}⬢
+                {isActive && gameState.phase === 'placement' && p.armiesToPlace > 0 && (
+                  <span className="to-place"> +{p.armiesToPlace}</span>
+                )}
+              </span>
             </div>
           )
         })}

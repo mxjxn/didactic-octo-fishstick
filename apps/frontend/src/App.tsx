@@ -449,6 +449,7 @@ function App() {
           gameState={gameState}
           isYourTurn={!!isYourTurn}
           turnExpiresAt={gameState.turnExpiresAt || null}
+          yourPlayerId={currentPlayer?.id}
         />
 
         {youAreEliminated && (
