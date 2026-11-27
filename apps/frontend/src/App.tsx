@@ -6,7 +6,7 @@ import ActivityFeed from './components/ActivityFeed'
 import Lobby from './components/Lobby'
 import WaitingRoom from './components/WaitingRoom'
 import ArmyModal from './components/ArmyModal'
-// ArmyModal is used by handleFortifyConfirm — kept for phase 2
+import AttackModal from './components/AttackModal'
 import { GameState, ActivityEntry, AttackOutcome } from './types'
 import { apiClient, LobbyGame, setDevFid } from './services/api'
 import { CLASSIC_RISK_MAP } from './data/maps'
@@ -54,6 +54,9 @@ function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false)
   const [fortifyModal, setFortifyModal] = useState<{ open: boolean; fromId: string; toId: string; maxArmies: number }>({
     open: false, fromId: '', toId: '', maxArmies: 0
+  })
+  const [attackModal, setAttackModal] = useState<{ open: boolean; fromId: string; toId: string }>({
+    open: false, fromId: '', toId: ''
   })
   const [feedEntries, setFeedEntries] = useState<ActivityEntry[]>([])
   const [placementArmies, setPlacementArmies] = useState(1)
@@ -259,36 +262,10 @@ function App() {
           // fortify-phase action — never offer it here)
           setSelectedTerritory(territory.armies > 1 ? territoryId : null)
         } else if (fromTerritory.neighbors.includes(territoryId)) {
-          // Attack enemy adjacent territory
-          try {
-            const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId, attackDice ?? undefined)
-            setGameState(updated)
-            if (updated.lastAttack) {
-              setLastBattle(updated.lastAttack)
-              if (battleTimer.current) clearTimeout(battleTimer.current)
-              battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
-            }
-            // Conquered: offer to march extra armies in (unless nothing left to move)
-            if (updated.lastAttack?.conquered) {
-              const fromAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === fromTerritory.id)
-              const toAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === territoryId)
-              if (fromAfter && toAfter && fromAfter.armies > 1) {
-                setOccupyMove({
-                  fromId: fromAfter.id,
-                  toId: toAfter.id,
-                  toName: toAfter.name,
-                  max: fromAfter.armies - 1,
-                  count: fromAfter.armies - 1,
-                })
-              }
-            }
-            fetchFeed(gameState.id)
-            setSelectedTerritory(null)
-            setAttackDice(null)
-          } catch (err) {
-            console.error('Attack failed:', err)
-            showToast(errMsg(err))
-          }
+          // Enemy adjacent territory: open the attack confirmation — the
+          // attack itself only fires from the dialog's Attack button
+          setAttackModal({ open: true, fromId: fromTerritory.id, toId: territoryId })
+          setSelectedTerritory(null)
         } else {
           showToast('Not adjacent — pick a connected territory')
         }
@@ -332,6 +309,45 @@ function App() {
       }
       return
     }
+  }
+
+  const handleAttackConfirm = async () => {
+    if (!gameState || !attackModal.open) return
+    const { fromId, toId } = attackModal
+    try {
+      const updated = await apiClient.attack(gameState.id, fromId, toId, attackDice ?? undefined)
+      setGameState(updated)
+      if (updated.lastAttack) {
+        setLastBattle(updated.lastAttack)
+        if (battleTimer.current) clearTimeout(battleTimer.current)
+        battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
+      }
+      // Conquered: offer to march extra armies in (unless nothing left to move)
+      if (updated.lastAttack?.conquered) {
+        const fromAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === fromId)
+        const toAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === toId)
+        if (fromAfter && toAfter && fromAfter.armies > 1) {
+          setOccupyMove({
+            fromId: fromAfter.id,
+            toId: toAfter.id,
+            toName: toAfter.name,
+            max: fromAfter.armies - 1,
+            count: fromAfter.armies - 1,
+          })
+        }
+      }
+      fetchFeed(gameState.id)
+    } catch (err) {
+      console.error('Attack failed:', err)
+      showToast(errMsg(err))
+    }
+    setAttackModal({ open: false, fromId: '', toId: '' })
+    setAttackDice(null)
+  }
+
+  const handleAttackCancel = () => {
+    setAttackModal({ open: false, fromId: '', toId: '' })
+    setAttackDice(null)
   }
 
   const handleFortifyConfirm = async (armies: number) => {
@@ -519,10 +535,18 @@ function App() {
       )
     }
 
-    // Max dice for the selected attacker (for the dice chooser)
-    const selTerr = selectedTerritory ? gameState.territories.find(t => t.id === selectedTerritory) : null
-    const maxDiceForSelection = selTerr ? Math.min(3, selTerr.armies - 1) : 0
-    const selBordersEnemy = selTerr ? gameState.territories.some(t => t.ownerId !== currentPlayer?.id && selTerr.neighbors.includes(t.id)) : false
+    // Attack confirmation dialog data (dice chooser lives in the dialog)
+    const atkFrom = attackModal.open ? gameState.territories.find(t => t.id === attackModal.fromId) : null
+    const atkTo = attackModal.open ? gameState.territories.find(t => t.id === attackModal.toId) : null
+    const atkMaxDice = atkFrom ? Math.min(3, atkFrom.armies - 1) : 0
+
+    // Attackable enemies of the selection: red rings while aiming
+    const attackableIds = gameState.phase === 'attack' && selectedTerritory && currentPlayer
+      ? (gameState.territories.find(t => t.id === selectedTerritory)?.neighbors.filter(nId => {
+          const n = gameState.territories.find(t => t.id === nId)
+          return n && n.ownerId !== currentPlayer.id
+        }) ?? [])
+      : []
 
     // Chained-fortify target set: outline while picking a destination
     const fortifyReachableIds = gameState.phase === 'fortify' && selectedTerritory && !gameState.hasFortified && currentPlayer
@@ -555,6 +579,7 @@ function App() {
             yourPlayerId={currentPlayer?.id}
             showLinks={showLinks}
             reachableIds={fortifyReachableIds}
+            attackableIds={attackableIds}
           />
           <button
             className={`links-toggle ${showLinks ? '' : 'off'}`}
@@ -627,26 +652,6 @@ function App() {
                     <button className="occupy-stay" onClick={handleOccupyStay}>Stay</button>
                   </div>
                 )}
-                {selectedTerritory && selBordersEnemy && maxDiceForSelection > 1 && (
-                  <div className="dice-choice">
-                    <span className="dice-label">Dice:</span>
-                    {Array.from({ length: maxDiceForSelection }, (_, i) => i + 1).map(n => (
-                      <button
-                        key={n}
-                        className={`dice-btn ${attackDice === n ? 'active' : ''}`}
-                        onClick={() => setAttackDice(n)}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                    <button
-                      className={`dice-btn ${attackDice === null ? 'active' : ''}`}
-                      onClick={() => setAttackDice(null)}
-                    >
-                      max
-                    </button>
-                  </div>
-                )}
                 <button onClick={handleAdvancePhase}>End Attack</button>
               </>
             )}
@@ -680,8 +685,23 @@ function App() {
         <ArmyModal
           isOpen={fortifyModal.open}
           maxArmies={fortifyModal.maxArmies}
+          fromName={gameState.territories.find(t => t.id === fortifyModal.fromId)?.name}
+          toName={gameState.territories.find(t => t.id === fortifyModal.toId)?.name}
           onConfirm={handleFortifyConfirm}
           onCancel={() => setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })}
+        />
+
+        <AttackModal
+          isOpen={attackModal.open}
+          fromName={atkFrom?.name || ''}
+          fromArmies={atkFrom?.armies || 0}
+          toName={atkTo?.name || ''}
+          toArmies={atkTo?.armies || 0}
+          maxDice={atkMaxDice}
+          dice={attackDice}
+          onDiceSelect={setAttackDice}
+          onConfirm={handleAttackConfirm}
+          onCancel={handleAttackCancel}
         />
 
         {toast && <div className="toast" role="status">{toast}</div>}

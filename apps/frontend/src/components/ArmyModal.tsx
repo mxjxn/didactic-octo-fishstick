@@ -4,11 +4,13 @@ import './ArmyModal.css'
 interface ArmyModalProps {
   isOpen: boolean
   maxArmies: number
+  fromName?: string
+  toName?: string
   onConfirm: (armies: number) => void
   onCancel: () => void
 }
 
-const ArmyModal = ({ isOpen, maxArmies, onConfirm, onCancel }: ArmyModalProps) => {
+const ArmyModal = ({ isOpen, maxArmies, fromName, toName, onConfirm, onCancel }: ArmyModalProps) => {
   const [armies, setArmies] = useState(1)
 
   if (!isOpen) return null
@@ -25,6 +27,13 @@ const ArmyModal = ({ isOpen, maxArmies, onConfirm, onCancel }: ArmyModalProps) =
     <div className="modal-overlay" onClick={onCancel}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <h3>Move Armies</h3>
+        {fromName && toName && (
+          <div className="attack-summary">
+            <span className="attack-party">{fromName}</span>
+            <span className="attack-arrow">→</span>
+            <span className="attack-party">{toName}</span>
+          </div>
+        )}
         <form onSubmit={handleSubmit}>
           <label>
             Number of armies to move (max {maxArmies}):

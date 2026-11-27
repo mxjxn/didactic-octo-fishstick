@@ -976,3 +976,34 @@ h1 {
   font-size: 0.9rem;
   font-weight: 600;
 }
+
+/* Attack confirmation dialog summary (from ⚔️ to) */
+.attack-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  font-size: 1.05rem;
+}
+
+.attack-party {
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.attack-arrow {
+  color: #f87171;
+  font-size: 1.1rem;
+}
+
+.modal-content .dice-choice {
+  margin-bottom: 0.5rem;
+}
+
+.attack-go {
+  background: #b91c1c !important;
+  border-color: #ef4444 !important;
+  color: #fff !important;
+  font-weight: 600;
+}
