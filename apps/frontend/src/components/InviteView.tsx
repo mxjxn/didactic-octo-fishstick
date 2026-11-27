@@ -5,7 +5,7 @@ import { GameState } from '../types'
 interface InviteViewProps {
   code?: string
   gameId?: string
-  fid: number
+  meId?: string
   // waiting game: enter the waiting room (also used after a successful join)
   onEnterWaiting: (game: LobbyGame) => void
   // active game: enter the board
@@ -20,7 +20,7 @@ type LoadState =
 
 // Landing page for share links (/g/CODE, ?code=, ?game=): previews the game
 // and requires an explicit Join tap. Nobody is ever auto-joined by visiting.
-export default function InviteView({ code, gameId, fid, onEnterWaiting, onEnterGame, onBack }: InviteViewProps) {
+export default function InviteView({ code, gameId, meId, onEnterWaiting, onEnterGame, onBack }: InviteViewProps) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [joining, setJoining] = useState(false)
   const [joinError, setJoinError] = useState<string | null>(null)
@@ -50,7 +50,7 @@ export default function InviteView({ code, gameId, fid, onEnterWaiting, onEnterG
     setJoining(true)
     setJoinError(null)
     try {
-      const joined = await apiClient.joinGame(fid, game.inviteCode || game.id)
+      const joined = await apiClient.joinGame(game.inviteCode || game.id)
       if (joined.status === 'waiting') {
         onEnterWaiting(joined as LobbyGame)
       } else {
@@ -88,8 +88,8 @@ export default function InviteView({ code, gameId, fid, onEnterWaiting, onEnterG
 
       {state.kind === 'ready' && (() => {
         const game = state.game
-        const youAreIn = fid > 0 && game.players.some(p => p.farcasterFid === fid)
-        const creator = game.players.find(p => p.farcasterFid === game.creatorFid) || game.players[0]
+        const youAreIn = !!meId && game.players.some(p => p.userId === meId)
+        const creator = game.players.find(p => p.userId === game.creatorUserId) || game.players[0]
         const winner = game.winner ? game.players.find(p => p.id === game.winner) : null
 
         return (
@@ -130,13 +130,13 @@ export default function InviteView({ code, gameId, fid, onEnterWaiting, onEnterG
                 </>
               )}
 
-              {!youAreIn && game.status === 'waiting' && fid > 0 && (
+              {!youAreIn && game.status === 'waiting' && meId && (
                 <button className="lobby-btn primary" onClick={handleJoin} disabled={joining}>
                   {joining ? 'Joining…' : 'Join Game'}
                 </button>
               )}
 
-              {!youAreIn && game.status === 'waiting' && fid <= 0 && (
+              {!youAreIn && game.status === 'waiting' && !meId && (
                 <p className="invite-note">Open this link in Farcaster to join.</p>
               )}
 

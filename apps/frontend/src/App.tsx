@@ -9,7 +9,8 @@ import ArmyModal from './components/ArmyModal'
 import AttackModal from './components/AttackModal'
 import InviteView from './components/InviteView'
 import { GameState, ActivityEntry, AttackOutcome } from './types'
-import { apiClient, LobbyGame, setDevFid } from './services/api'
+import { apiClient, authClient, LobbyGame, MeUser } from './services/api'
+import AccountBar from './components/AccountBar'
 import { CLASSIC_RISK_MAP } from './data/maps'
 
 interface FarcasterContext {
@@ -47,7 +48,13 @@ function computeFortifyReachable(gameState: GameState, ownerId: string, fromId: 
 
 function App() {
   const [isReady, setIsReady] = useState(false)
-  const [context, setContext] = useState<FarcasterContext | null>(null)
+  // The account identity: a guest row keyed by an httpOnly session cookie
+  // (miniapp users get the account keyed to their embedded identity instead)
+  const [me, setMe] = useState<MeUser | null>(null)
+  // Guest onboarding: the recovery code is shown exactly once, right here
+  const [newRecovery, setNewRecovery] = useState<{ code: string; username: string } | null>(null)
+  const [recoverInput, setRecoverInput] = useState('')
+  const [accountError, setAccountError] = useState<string | null>(null)
   const [view, setView] = useState<AppView>('landing')
   const [lobbyGame, setLobbyGame] = useState<LobbyGame | null>(null)
   const [gameState, setGameState] = useState<GameState | null>(null)
@@ -117,39 +124,82 @@ function App() {
     }
   }
 
-  // Load SDK with timeout fallback
+  // Identity bootstrap. Two worlds:
+  //  - Embedded (Farcaster/Hypersnap miniapp): the account is keyed to the
+  //    embedded identity via /api/auth/miniapp, which attaches a session cookie.
+  //  - Standalone web: try the session cookie; if none, provision a guest
+  //    account in one call and show the recovery code once.
   useEffect(() => {
     const load = async () => {
-      const inFarcaster = window.parent !== window && typeof window.parent.postMessage === 'function'
+      const inMiniapp = window.parent !== window && typeof window.parent.postMessage === 'function'
 
-      if (!inFarcaster) {
-        console.warn('Not in Farcaster context — running in standalone mode')
-        // Use a local FID for dev testing
-        setDevFid(1001)
-        setIsReady(true)
-        setContext({ user: { fid: 1001, username: 'dev-user' } })
+      if (inMiniapp) {
+        try {
+          const mod = await import('@farcaster/miniapp-sdk')
+          const sdkModule = (mod as { sdk: { actions: { ready: () => Promise<void> }; context: Promise<unknown> } }).sdk
+          if (!sdkModule) throw new Error('SDK module has no sdk export')
+          await sdkModule.actions.ready()
+          setIsReady(true)
+
+          try {
+            const ctx = (await sdkModule.context) as FarcasterContext
+            const fid = ctx.user?.fid
+            if (fid && fid > 0) {
+              const user = await authClient.miniapp(fid, ctx.user?.username)
+              setMe(user)
+            } else {
+              // Embedded but not signed in — treat like web (guest session)
+              const user = await authClient.getMe().catch(() => null)
+              if (!user) {
+                const { user: guest, recoveryCode } = await authClient.createGuest()
+                setMe(guest)
+                setNewRecovery({ code: recoveryCode, username: guest.username })
+              } else {
+                setMe(user)
+              }
+            }
+          } catch {
+            try {
+              const user = await authClient.getMe()
+              setMe(user)
+            } catch {
+              const { user: guest, recoveryCode } = await authClient.createGuest()
+              setMe(guest)
+              setNewRecovery({ code: recoveryCode, username: guest.username })
+            }
+          }
+        } catch (error) {
+          console.error('SDK load failed:', error)
+          // Fall back to web behavior — embedded shell but no SDK
+          try {
+            const user = await authClient.getMe()
+            setMe(user)
+          } catch {
+            const { user: guest, recoveryCode } = await authClient.createGuest()
+            setMe(guest)
+            setNewRecovery({ code: recoveryCode, username: guest.username })
+          }
+          setIsReady(true)
+        }
         return
       }
 
+      // Standalone web — session cookie or fresh guest
+      console.log('Standalone mode — session auth')
+      setIsReady(true)
       try {
-        const mod = await import('@farcaster/miniapp-sdk')
-        const sdkModule = (mod as { sdk: { actions: { ready: () => Promise<void> }; context: Promise<unknown> } }).sdk
-        if (!sdkModule) throw new Error('SDK module has no sdk export')
-
-        await sdkModule.actions.ready()
-
-        setIsReady(true)
-
+        const user = await authClient.getMe()
+        setMe(user)
+      } catch {
         try {
-          const ctx = await sdkModule.context
-          setContext(ctx as FarcasterContext)
-        } catch {
-          setContext({ user: { fid: 0, username: 'Guest' } })
+          const { user, recoveryCode } = await authClient.createGuest()
+          setMe(user)
+          setNewRecovery({ code: recoveryCode, username: user.username })
+        } catch (err) {
+          // Rate-limited (10/hour/IP) or backend down — land on a retry screen
+          setAccountError((err as { response?: { data?: { error?: string } } })?.response?.data?.error
+            || 'Could not create a guest account — check your connection and reload.')
         }
-      } catch (error) {
-        console.error('SDK load failed:', error)
-        setIsReady(true)
-        setContext({ user: { fid: 0, username: 'Guest' } })
       }
     }
 
@@ -158,7 +208,7 @@ function App() {
 
   // Check URL for invite code or direct game ID on load
   useEffect(() => {
-    if (!isReady || !context) return
+    if (!isReady || !me) return
     const params = new URLSearchParams(window.location.search)
     // Share links: /g/CODE path (primary), ?code= (legacy), ?game= (notifications)
     const pathMatch = window.location.pathname.match(/^\/g\/([A-Za-z0-9]+)/)
@@ -166,11 +216,11 @@ function App() {
     const gameId = params.get('game')
     if (!code && !gameId) return
 
-    if (gameId && !code && context.user?.fid && context.user.fid > 0) {
+    if (gameId && !code) {
       // Notification link: resume straight into the game if you're a player;
       // otherwise fall through to the invite preview
       apiClient.getGame(gameId).then(game => {
-        if (game.players.some(p => p.farcasterFid === context.user?.fid)) {
+        if (game.players.some(p => p.userId === me.id)) {
           setGameState(game)
           setView('playing')
           fetchFeed(gameId)
@@ -186,7 +236,7 @@ function App() {
     }
     // No auto-resume from localStorage — the lobby stays put and the
     // Dashboard lists running games with explicit Resume buttons.
-  }, [isReady, context])
+  }, [isReady, me])
 
   const handleGameJoined = (game: LobbyGame) => {
     if (game.status === 'waiting') {
@@ -213,10 +263,10 @@ function App() {
     window.history.replaceState({}, '', window.location.pathname)
   }
 
-  // Find current player
+  // Find current player (by account id — the session decides who we are)
   const getCurrentPlayer = () => {
-    if (!gameState || !context?.user?.fid) return null
-    return gameState.players.find(p => p.farcasterFid === context!.user!.fid) || null
+    if (!gameState || !me) return null
+    return gameState.players.find(p => p.userId === me.id) || null
   }
 
   // Map territory click handler — routes to placement, attack, or fortify logic
@@ -482,14 +532,73 @@ function App() {
     return <div className="loading">Loading...</div>
   }
 
-  // Landing page
-  if (view === 'landing' && context?.user?.fid !== undefined) {
+  // Landing page (me present ⇒ session is live)
+  if (view === 'landing' && me) {
     return (
-      <Lobby
-        fid={context.user.fid}
-        username={context.user.username}
-        onGameJoined={handleGameJoined}
-      />
+      <>
+        {newRecovery && (
+          <div className="recovery-overlay">
+            <div className="recovery-card">
+              <h3>Keep this recovery code</h3>
+              <p className="recovery-sub">
+                You're playing as <strong>{newRecovery.username}</strong>. If you clear your browser
+                or switch phones, this code restores your account and games.
+              </p>
+              <div className="recovery-code">{newRecovery.code}</div>
+              <p className="recovery-hint">Write it down somewhere safe — it's shown only once.</p>
+              <button className="lobby-btn primary" onClick={() => setNewRecovery(null)}>
+                Got it — let's play
+              </button>
+            </div>
+          </div>
+        )}
+        <AccountBar
+          me={me}
+          onNameChange={async (name: string) => {
+            try {
+              const updated = await authClient.setName(name)
+              setMe(updated)
+              return true
+            } catch {
+              return false
+            }
+          }}
+          onLogout={async () => {
+            await authClient.logout()
+            window.location.href = '/'
+          }}
+          onRecover={async (code: string) => {
+            try {
+              const user = await authClient.recover(code)
+              setMe(user)
+              return true
+            } catch {
+              return false
+            }
+          }}
+          recoverInput={recoverInput}
+          setRecoverInput={setRecoverInput}
+          recoverError={accountError}
+          setRecoverError={setAccountError}
+        />
+        <Lobby
+          me={me}
+          onGameJoined={handleGameJoined}
+        />
+      </>
+    )
+  }
+
+  // Guest creation failed (rate limit / backend down) — explicit retry screen
+  if (view === 'landing' && accountError && !me) {
+    return (
+      <div className="lobby" style={{ maxWidth: 420, margin: '0 auto' }}>
+        <h1>NetSiege</h1>
+        <p className="lobby-error">{accountError}</p>
+        <button className="lobby-btn primary" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
     )
   }
 
@@ -507,7 +616,7 @@ function App() {
       <InviteView
         code={inviteTarget.code}
         gameId={inviteTarget.gameId}
-        fid={context?.user?.fid || 0}
+        meId={me?.id}
         onEnterWaiting={handleGameJoined}
         onEnterGame={(game) => {
           setGameState(game)
@@ -527,7 +636,7 @@ function App() {
     return (
       <WaitingRoom
         game={lobbyGame}
-        fid={context?.user?.fid || 0}
+        meId={me?.id || ''}
         onGameStarted={handleGameStarted}
         onGameUpdated={handleGameUpdated}
         onLeave={handleLeave}

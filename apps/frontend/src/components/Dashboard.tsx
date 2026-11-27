@@ -2,7 +2,7 @@ import { LobbyGame } from '../services/api'
 
 interface DashboardProps {
   games: LobbyGame[]
-  fid: number
+  meId: string
   onResume: (game: LobbyGame) => void
 }
 
@@ -20,8 +20,8 @@ function fmtDuration(h: number): string {
 }
 
 // Number of active players' turns between now and yours (0 = your turn)
-function turnsUntilMe(game: LobbyGame, fid: number): number | null {
-  const me = game.players.find(p => p.farcasterFid === fid)
+function turnsUntilMe(game: LobbyGame, meId: string): number | null {
+  const me = game.players.find(p => p.userId === meId)
   if (!me) return null
   const active = game.players.filter(p => p.isActive !== false)
   if (active.length === 0) return null
@@ -40,8 +40,8 @@ interface Card {
   highlight: boolean
 }
 
-function toCard(game: LobbyGame, fid: number): Card {
-  const me = game.players.find(p => p.farcasterFid === fid)
+function toCard(game: LobbyGame, meId: string): Card {
+  const me = game.players.find(p => p.userId === meId)
 
   if (game.status === 'waiting') {
     return {
@@ -54,7 +54,7 @@ function toCard(game: LobbyGame, fid: number): Card {
     return { game, bucket: 2, label: '💀 Eliminated — spectating', sub: `${game.turnNumber ?? 0} turns played`, highlight: false }
   }
 
-  const away = turnsUntilMe(game, fid)
+  const away = turnsUntilMe(game, meId)
   const left = hoursLeft(game.turnExpiresAt)
 
   if (away === 0) {
@@ -79,11 +79,11 @@ function toCard(game: LobbyGame, fid: number): Card {
   return { game, bucket: 2, label: 'In progress', sub: `${game.turnNumber ?? 0} turns played`, highlight: false }
 }
 
-export default function Dashboard({ games, fid, onResume }: DashboardProps) {
+export default function Dashboard({ games, meId, onResume }: DashboardProps) {
   if (games.length === 0) return null
 
   const cards = games
-    .map(g => toCard(g, fid))
+    .map(g => toCard(g, meId))
     .sort((a, b) => a.bucket - b.bucket)
 
   return (

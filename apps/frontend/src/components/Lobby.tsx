@@ -3,12 +3,11 @@ import { apiClient, LobbyGame } from '../services/api'
 import Dashboard from './Dashboard'
 
 interface LobbyProps {
-  fid: number
-  username?: string
+  me: { id: string; username: string; farcasterFid: number | null }
   onGameJoined: (game: LobbyGame) => void
 }
 
-export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
+export default function Lobby({ me, onGameJoined }: LobbyProps) {
   const [joinCode, setJoinCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -19,7 +18,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
   // Fetch user's active games
   const fetchMyGames = async () => {
     try {
-      const games = await apiClient.getMyGames(fid)
+      const games = await apiClient.getMyGames()
       setMyGames(games)
     } catch (err) {
       console.error('Failed to fetch my games:', err)
@@ -31,7 +30,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     // Keep the dashboard fresh — turn changes, expiries, joins
     const id = setInterval(fetchMyGames, 15000)
     return () => clearInterval(id)
-  }, [fid])
+  }, [me.id])
 
   // Extract the server's error message from axios errors
   const errMsg = (err: unknown, fallback: string): string => {
@@ -43,7 +42,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     setLoading(true)
     setError('')
     try {
-      const game = await apiClient.createGame(fid)
+      const game = await apiClient.createGame()
       onGameJoined(game)
     } catch (err) {
       setError(errMsg(err, 'Failed to create game'))
@@ -57,7 +56,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     setLoading(true)
     setError('')
     try {
-      const game = await apiClient.joinGame(fid, joinCode.trim().toUpperCase())
+      const game = await apiClient.joinGame(joinCode.trim().toUpperCase())
       onGameJoined(game)
     } catch (err: unknown) {
       setError(errMsg(err, 'Failed to join game'))
@@ -72,11 +71,11 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     try {
       const games = await apiClient.listOpenGames()
       if (games.length > 0) {
-        const game = await apiClient.joinGame(fid, games[0].id)
+        const game = await apiClient.joinGame(games[0].id)
         onGameJoined(game)
       } else {
         // No open games — create one
-        const game = await apiClient.createGame(fid)
+        const game = await apiClient.createGame()
         onGameJoined(game)
       }
     } catch (err: unknown) {
@@ -90,7 +89,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     setLoading(true)
     setError('')
     try {
-      const game = await apiClient.quickStartBotGame(fid)
+      const game = await apiClient.quickStartBotGame()
       onGameJoined(game)
     } catch (err: unknown) {
       setError(errMsg(err, 'Failed to start a bot game'))
@@ -117,7 +116,7 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
     setLoading(true)
     setError('')
     try {
-      const game = await apiClient.joinGame(fid, gameId)
+      const game = await apiClient.joinGame(gameId)
       onGameJoined(game)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to join game'
@@ -130,9 +129,9 @@ export default function Lobby({ fid, username, onGameJoined }: LobbyProps) {
   return (
     <div className="lobby">
       <h1>Farcaster Risk</h1>
-      {username && <p className="lobby-username">Playing as {username}</p>}
+      <p className="lobby-username">Playing as {me.username}</p>
 
-      <Dashboard games={myGames} fid={fid} onResume={onGameJoined} />
+      <Dashboard games={myGames} meId={me.id} onResume={onGameJoined} />
 
       <div className="lobby-actions">
         <button

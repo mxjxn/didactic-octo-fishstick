@@ -12,13 +12,26 @@ datasource db {
 
 model User {
   id            String   @id @default(cuid())
-  farcasterFid  Int      @unique
+  farcasterFid  Int?     @unique   // set only for FC/HS-linked identities; guests are null
+  numId         Int?     @unique   // stable numeric player key for game-logic (never a real fid)
   username      String
   displayName   String?
+  recoveryCodeHash String? @unique  // guests: sha256 of the shown-once recovery code
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-  
+
   players       Player[]
+  sessions      Session[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique   // sha256 of the cookie token
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
 }
 
 model Game {

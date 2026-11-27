@@ -9,7 +9,10 @@ export interface Territory {
 
 export interface Player {
   id: string
+  // numeric player key (backend feeds the account's numId; NOT a real farcaster fid)
   farcasterFid: number
+  /** backend account id — used by routes/serialization, ignored by game logic */
+  userId?: string
   username: string
   color: string
   armiesToPlace: number

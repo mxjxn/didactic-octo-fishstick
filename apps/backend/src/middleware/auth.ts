@@ -1,52 +1,38 @@
 import { Request, Response, NextFunction } from 'express'
-import { NeynarAPIClient } from '@neynar/nodejs-sdk'
-
-const NEYNAR_API_KEY = process.env.NEYNAR_API_KEY || ''
-const neynarClient = NEYNAR_API_KEY ? new NeynarAPIClient(NEYNAR_API_KEY) : null
+import { SESSION_COOKIE, parseCookies, getSessionUser, AccountUser } from '../services/accounts'
 
 declare global {
   namespace Express {
     interface Request {
-      farcasterFid?: number
+      user?: AccountUser
     }
   }
 }
 
 /**
- * Auth middleware for Farcaster miniapp.
+ * Session-cookie auth.
  *
- * Flow:
- * 1. If `trustedData.messageBytes` is in the body → validate via Neynar API → extract fid
- * 2. If no trustedData (dev/guest mode) → fall back to `body.farcasterFid` with console warning
- * 3. Attach `req.farcasterFid` for downstream handlers
+ * 1. Read the httpOnly `netsiege_session` cookie → sha256 → Session row → user.
+ * 2. No cookie / expired → 401.
+ *
+ * Account creation happens at POST /api/auth/guest (web) or
+ * POST /api/auth/miniapp (embedded-app identity bridge). The old
+ * body/query `farcasterFid` fallback is gone — it let anyone claim any
+ * fid, and every standalone visitor collapsed into the same dev user.
  */
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
-    const trustedData = req.body?.trustedData
-    const messageBytes = trustedData?.messageBytes
-
-    if (messageBytes && neynarClient) {
-      // Validate frame action via Neynar
-      const validated = await neynarClient.validateFrameAction(messageBytes)
-      if (!validated || !validated.valid || !validated.action?.interactor) {
-        return res.status(401).json({ error: 'Invalid frame action' })
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE]
+    if (token) {
+      const user = await getSessionUser(token)
+      if (user) {
+        req.user = user
+        return next()
       }
-      req.farcasterFid = validated.action.interactor.fid
-    } else if (req.body?.farcasterFid !== undefined) {
-      // Dev/guest fallback — no frame signature
-      console.warn(`[auth] No trustedData, using body.farcasterFid=${req.body.farcasterFid}`)
-      req.farcasterFid = Number(req.body.farcasterFid)
-    } else if (req.query?.farcasterFid !== undefined) {
-      // GET requests pass fid as query param (dev mode)
-      console.warn(`[auth] No trustedData, using query.farcasterFid=${req.query.farcasterFid}`)
-      req.farcasterFid = Number(req.query.farcasterFid)
-    } else {
-      return res.status(401).json({ error: 'Authentication required: provide trustedData.messageBytes or farcasterFid' })
     }
-
-    next()
+    return res.status(401).json({ error: 'Authentication required' })
   } catch (error) {
-    console.error('[auth] Validation error:', error)
-    return res.status(401).json({ error: 'Frame validation failed' })
+    console.error('[auth] Session lookup failed:', error)
+    return res.status(401).json({ error: 'Authentication failed' })
   }
 }

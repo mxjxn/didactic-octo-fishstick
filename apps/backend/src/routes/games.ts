@@ -5,18 +5,10 @@ import { requireAuth } from '../middleware/auth'
 const router = Router()
 const gameService = new GameService()
 
-// Helper: find username for a fid from game state
-function getUsername(players: { farcasterFid: number; username: string; id: string }[], fid: number, playerId?: string): string {
-  if (playerId) {
-    return players.find(p => p.id === playerId)?.username || 'Unknown'
-  }
-  return players.find(p => p.farcasterFid === fid)?.username || `Player ${fid}`
-}
-
 // Create a new game (returns lobby game with invite code)
 router.post('/', requireAuth, async (req, res) => {
   try {
-    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours, req.body.mapId)
+    const game = await gameService.createGame(req.user!.id, req.body.turnTimerHours, req.body.mapId)
     res.json(game)
   } catch (error) {
     console.error('Error creating game:', error)
@@ -30,9 +22,9 @@ router.post('/', requireAuth, async (req, res) => {
 router.post('/:gameId/reset-turn', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const fid = req.farcasterFid!
-    const result = await gameService.resetTurn(gameId, fid)
-    const player = result.players.find(p => p.farcasterFid === fid)
+    const userId = req.user!.id
+    const result = await gameService.resetTurn(gameId, userId)
+    const player = result.players.find(p => p.userId === userId)
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, 'reset_turn')
     }
@@ -47,9 +39,9 @@ router.post('/:gameId/reset-turn', requireAuth, async (req, res) => {
 router.post('/:gameId/resign', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const fid = req.farcasterFid!
-    const result = await gameService.resignGame(gameId, fid)
-    const player = result.players.find(p => p.farcasterFid === fid)
+    const userId = req.user!.id
+    const result = await gameService.resignGame(gameId, userId)
+    const player = result.players.find(p => p.userId === userId)
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, 'resigned')
     }
@@ -74,7 +66,7 @@ router.get('/open', async (_req, res) => {
 // Get my active/waiting games (requires auth)
 router.get('/mine', requireAuth, async (req, res) => {
   try {
-    const games = await gameService.getMyGames(req.farcasterFid!)
+    const games = await gameService.getMyGames(req.user!.id)
     res.json(games)
   } catch (error) {
     console.error('Error getting my games:', error)
@@ -87,10 +79,10 @@ router.post('/join', requireAuth, async (req, res) => {
   try {
     const open = await gameService.listOpenGames()
     if (open.length > 0) {
-      const game = await gameService.joinGame(req.farcasterFid!, open[0].id)
+      const game = await gameService.joinGame(req.user!.id, open[0].id)
       return res.json(game)
     }
-    const game = await gameService.createGame(req.farcasterFid!, req.body.turnTimerHours)
+    const game = await gameService.createGame(req.user!.id, req.body.turnTimerHours)
     res.json(game)
   } catch (error) {
     console.error('Error joining game:', error)
@@ -102,9 +94,9 @@ router.post('/join', requireAuth, async (req, res) => {
 // Quick-start a solo game vs bots (create + fill with bots + start, one call)
 router.post('/quick-start', requireAuth, async (req, res) => {
   try {
-    const game = await gameService.quickStartBotGame(req.farcasterFid!, req.body.botCount, req.body.turnTimerHours)
+    const game = await gameService.quickStartBotGame(req.user!.id, req.body.botCount, req.body.turnTimerHours)
     // Log start
-    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    const player = game.players.find(p => p.userId === req.user!.id)
     if (player) {
       await gameService.logMove(game.id, player.id, player.username, 'start_game', {
         detail: `solo vs ${game.players.filter(p => p.isBot).length} bots`,
@@ -159,9 +151,9 @@ router.get('/:gameId/feed', async (req, res) => {
 router.post('/:gameId/join', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const game = await gameService.joinGame(req.farcasterFid!, gameId)
+    const game = await gameService.joinGame(req.user!.id, gameId)
     // Log join
-    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    const player = game.players.find(p => p.userId === req.user!.id)
     if (player) {
       await gameService.logMove(game.id, player.id, player.username, 'join_game')
     }
@@ -177,9 +169,9 @@ router.post('/:gameId/join', requireAuth, async (req, res) => {
 router.post('/:gameId/start', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const game = await gameService.startGame(gameId, req.farcasterFid!)
+    const game = await gameService.startGame(gameId, req.user!.id)
     // Log start
-    const player = game.players.find(p => p.farcasterFid === req.farcasterFid)
+    const player = game.players.find(p => p.userId === req.user!.id)
     if (player) {
       await gameService.logMove(game.id, player.id, player.username, 'start_game', {
         detail: `${game.players.length} players`,
@@ -197,14 +189,14 @@ router.post('/:gameId/attack', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
     const { fromTerritoryId, toTerritoryId, attackerDiceCount } = req.body
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
 
     // Get before state to detect conquest
     const before = await gameService.getGame(gameId)
-    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, fid, attackerDiceCount)
+    const result = await gameService.attack(gameId, fromTerritoryId, toTerritoryId, userId, attackerDiceCount)
 
     // Log attack
-    const player = before.players.find(p => p.farcasterFid === fid)
+    const player = before.players.find(p => p.userId === userId)
     const beforeTerritory = before.territories.find(t => t.id === toTerritoryId)
     const afterTerritory = result.territories.find(t => t.id === toTerritoryId)
     const conquered = beforeTerritory && afterTerritory && beforeTerritory.ownerId !== afterTerritory.ownerId
@@ -229,12 +221,12 @@ router.post('/:gameId/fortify', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
     const { fromTerritoryId, toTerritoryId, armies } = req.body
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
 
-    const result = await gameService.fortify(gameId, fromTerritoryId, toTerritoryId, armies, fid)
+    const result = await gameService.fortify(gameId, fromTerritoryId, toTerritoryId, armies, userId)
 
     // Log fortify
-    const player = result.players.find(p => p.farcasterFid === fid)
+    const player = result.players.find(p => p.userId === userId)
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, 'fortify', {
         fromTerritory: fromTerritoryId,
@@ -254,9 +246,9 @@ router.post('/:gameId/occupy', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
     const { fromTerritoryId, toTerritoryId, armies } = req.body
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
 
-    const result = await gameService.occupy(gameId, fromTerritoryId, toTerritoryId, armies, fid)
+    const result = await gameService.occupy(gameId, fromTerritoryId, toTerritoryId, armies, userId)
     res.json(result)
   } catch (error) {
     console.error('Error occupying:', error)
@@ -269,12 +261,12 @@ router.post('/:gameId/place-armies', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
     const { territoryId, armies } = req.body
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
 
-    const result = await gameService.placeArmies(gameId, territoryId, armies, fid)
+    const result = await gameService.placeArmies(gameId, territoryId, armies, userId)
 
     // Log placement
-    const player = result.players.find(p => p.farcasterFid === fid)
+    const player = result.players.find(p => p.userId === userId)
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, 'place', {
         toTerritory: territoryId,
@@ -292,7 +284,7 @@ router.post('/:gameId/place-armies', requireAuth, async (req, res) => {
 router.post('/:gameId/add-bot', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const game = await gameService.addBot(gameId, req.farcasterFid!)
+    const game = await gameService.addBot(gameId, req.user!.id)
     // Log bot join
     const bot = game.players.find(p => p.isBot)
     if (bot) {
@@ -329,12 +321,12 @@ router.post('/:gameId/bot-turn', async (req, res) => {
 router.post('/:gameId/advance-phase', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
     const before = await gameService.getGame(gameId)
-    const result = await gameService.advancePhase(gameId, fid)
+    const result = await gameService.advancePhase(gameId, userId)
 
     // Log phase advance
-    const player = before.players.find(p => p.farcasterFid === fid)
+    const player = before.players.find(p => p.userId === userId)
     const phaseLabel = before.phase === 'placement' ? 'end_placement' : 'end_attack'
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, phaseLabel)
@@ -349,12 +341,12 @@ router.post('/:gameId/advance-phase', requireAuth, async (req, res) => {
 router.post('/:gameId/end-turn', requireAuth, async (req, res) => {
   try {
     const { gameId } = req.params
-    const fid = req.farcasterFid!
+    const userId = req.user!.id
     const before = await gameService.getGame(gameId)
-    const result = await gameService.endTurn(gameId, fid)
+    const result = await gameService.endTurn(gameId, userId)
 
     // Log end turn
-    const player = before.players.find(p => p.farcasterFid === fid)
+    const player = before.players.find(p => p.userId === userId)
     if (player) {
       await gameService.logMove(gameId, player.id, player.username, 'end_turn')
     }

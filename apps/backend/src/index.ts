@@ -3,6 +3,7 @@ import cors from 'cors'
 import dotenv from 'dotenv'
 import path from 'path'
 import gameRoutes from './routes/games'
+import authRoutes from './routes/auth'
 
 dotenv.config()
 
@@ -13,6 +14,7 @@ app.use(cors())
 app.use(express.json())
 
 // API Routes
+app.use('/api/auth', authRoutes)
 app.use('/api/games', gameRoutes)
 
 app.get('/api/health', (req, res) => {

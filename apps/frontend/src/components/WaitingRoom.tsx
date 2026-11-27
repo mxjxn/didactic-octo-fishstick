@@ -4,15 +4,15 @@ import { GameState } from '../types'
 
 interface WaitingRoomProps {
   game: LobbyGame
-  fid: number
+  meId: string
   onGameStarted: (game: GameState) => void
   onGameUpdated?: (game: LobbyGame) => void
   onLeave: () => void
   onAddBot: (game: GameState) => void
 }
 
-export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, onLeave, onAddBot }: WaitingRoomProps) {
-  const isCreator = game.creatorFid === fid
+export default function WaitingRoom({ game, meId, onGameStarted, onGameUpdated, onLeave, onAddBot }: WaitingRoomProps) {
+  const isCreator = (game.creatorUserId || game.players[0]?.userId) === meId
   const canStart = isCreator && game.players.length >= 2
   const botCount = game.players.filter(p => p.isBot).length
   const [copied, setCopied] = useState(false)
@@ -37,7 +37,7 @@ export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, o
 
   const handleStart = async () => {
     try {
-      const started = await apiClient.startGame(game.id, fid)
+      const started = await apiClient.startGame(game.id)
       onGameStarted(started)
     } catch (err: unknown) {
       console.error('Failed to start game:', err)
@@ -117,7 +117,7 @@ export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, o
               />
               <span>{p.username}</span>
               {p.isBot && <span className="bot-badge">🤖 Bot</span>}
-              {p.farcasterFid === game.creatorFid && !p.isBot && (
+              {p.userId === (game.creatorUserId || game.players[0]?.userId) && !p.isBot && (
                 <span className="creator-badge">Host</span>
               )}
             </li>

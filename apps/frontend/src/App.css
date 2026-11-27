@@ -1110,3 +1110,93 @@ h1 {
   color: #94a3b8;
   padding: 0.25rem 0;
 }
+
+/* ===== Account bar (identity strip above the lobby) ===== */
+.account-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 8px 14px;
+  font-size: 0.85rem;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,0.12));
+  color: var(--muted, #9a9a9a);
+}
+.account-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.account-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6fcf6f;
+  display: inline-block;
+}
+.account-actions {
+  display: inline-flex;
+  gap: 12px;
+  margin-left: auto;
+}
+.account-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--muted, #9a9a9a);
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.account-link:hover { color: var(--fg, #eee); }
+.account-edit { display: inline-flex; gap: 6px; align-items: center; }
+.account-edit input {
+  width: 150px;
+  padding: 3px 8px;
+  font-size: 0.85rem;
+  background: rgba(0,0,0,0.3);
+  border: 1px solid var(--border, rgba(255,255,255,0.2));
+  border-radius: 6px;
+  color: inherit;
+}
+.account-error { color: #ff8b8b; width: 100%; margin: 0; font-size: 0.8rem; }
+.account-ok { color: #6fcf6f; width: 100%; margin: 0; font-size: 0.8rem; }
+
+/* ===== One-time recovery code modal ===== */
+.recovery-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 20px;
+}
+.recovery-card {
+  max-width: 380px;
+  width: 100%;
+  background: #1c1c22;
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 14px;
+  padding: 22px;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+}
+.recovery-card h3 { margin: 0 0 8px; font-size: 1.05rem; }
+.recovery-sub { margin: 0 0 14px; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
+.recovery-code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 1.3rem;
+  letter-spacing: 2px;
+  padding: 12px;
+  background: rgba(0,0,0,0.35);
+  border: 1px dashed rgba(255,255,255,0.3);
+  border-radius: 10px;
+  margin: 0 0 10px;
+  user-select: all;
+}
+.recovery-hint { margin: 0 0 16px; font-size: 0.78rem; color: #9a9a9a; }

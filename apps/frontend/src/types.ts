@@ -10,6 +10,8 @@ export interface Territory {
 export interface Player {
   id: string
   farcasterFid: number
+  /** backend account id — identity checks use this (farcasterFid is an internal numeric key) */
+  userId?: string
   username: string
   color: string
   armiesToPlace: number
