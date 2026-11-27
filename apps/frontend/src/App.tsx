@@ -7,6 +7,7 @@ import Lobby from './components/Lobby'
 import WaitingRoom from './components/WaitingRoom'
 import ArmyModal from './components/ArmyModal'
 import AttackModal from './components/AttackModal'
+import InviteView from './components/InviteView'
 import { GameState, ActivityEntry, AttackOutcome } from './types'
 import { apiClient, LobbyGame, setDevFid } from './services/api'
 import { CLASSIC_RISK_MAP } from './data/maps'
@@ -18,7 +19,7 @@ interface FarcasterContext {
   }
 }
 
-type AppView = 'landing' | 'waiting' | 'playing'
+type AppView = 'landing' | 'waiting' | 'playing' | 'invite'
 
 // Territories reachable from `fromId` through an unbroken chain of the given
 // player's own territories — the chained-fortify target set.
@@ -64,6 +65,7 @@ function App() {
   const [lastBattle, setLastBattle] = useState<AttackOutcome | null>(null)
   const [occupyMove, setOccupyMove] = useState<{ fromId: string; toId: string; toName: string; max: number; count: number } | null>(null)
   const [showLinks, setShowLinks] = useState(() => localStorage.getItem('netsiege_showLinks') !== '0')
+  const [inviteTarget, setInviteTarget] = useState<{ code?: string; gameId?: string } | null>(null)
 
   const toggleLinks = () => {
     setShowLinks(prev => {
@@ -158,36 +160,33 @@ function App() {
   useEffect(() => {
     if (!isReady || !context) return
     const params = new URLSearchParams(window.location.search)
-    const code = params.get('code')
+    // Share links: /g/CODE path (primary), ?code= (legacy), ?game= (notifications)
+    const pathMatch = window.location.pathname.match(/^\/g\/([A-Za-z0-9]+)/)
+    const code = pathMatch?.[1] || params.get('code')
     const gameId = params.get('game')
-    if (gameId && context.user?.fid && context.user.fid > 0) {
-      // Direct game load
+    if (!code && !gameId) return
+
+    if (gameId && !code && context.user?.fid && context.user.fid > 0) {
+      // Notification link: resume straight into the game if you're a player;
+      // otherwise fall through to the invite preview
       apiClient.getGame(gameId).then(game => {
-        setGameState(game)
-        setView('playing')
-        fetchFeed(gameId)
+        if (game.players.some(p => p.farcasterFid === context.user?.fid)) {
+          setGameState(game)
+          setView('playing')
+          fetchFeed(gameId)
+        } else {
+          setInviteTarget({ gameId })
+          setView('invite')
+        }
       }).catch(() => {})
-    } else if (code && context.user?.fid && context.user.fid > 0) {
-      handleJoinByCode(code, context.user.fid)
+    } else {
+      // Invite-code links NEVER auto-join: preview the game, join requires a tap
+      setInviteTarget({ code: code || undefined })
+      setView('invite')
     }
     // No auto-resume from localStorage — the lobby stays put and the
     // Dashboard lists running games with explicit Resume buttons.
   }, [isReady, context])
-
-  const handleJoinByCode = async (code: string, fid: number) => {
-    try {
-      const game = await apiClient.joinGame(fid, code.toUpperCase())
-      if (game.status === 'waiting') {
-        setLobbyGame(game)
-        setView('waiting')
-      } else {
-        setGameState(game)
-        setView('playing')
-      }
-    } catch (err) {
-      console.error('Failed to join by code:', err)
-    }
-  }
 
   const handleGameJoined = (game: LobbyGame) => {
     if (game.status === 'waiting') {
@@ -500,6 +499,27 @@ function App() {
 
   const handleGameUpdated = (game: LobbyGame) => {
     setLobbyGame(prev => (prev ? { ...prev, ...game } : game))
+  }
+
+  // Invite / share-link preview (never auto-joins)
+  if (view === 'invite' && inviteTarget) {
+    return (
+      <InviteView
+        code={inviteTarget.code}
+        gameId={inviteTarget.gameId}
+        fid={context?.user?.fid || 0}
+        onEnterWaiting={handleGameJoined}
+        onEnterGame={(game) => {
+          setGameState(game)
+          setView('playing')
+          fetchFeed(game.id)
+        }}
+        onBack={() => {
+          setInviteTarget(null)
+          setView('landing')
+        }}
+      />
+    )
   }
 
   // Waiting room / lobby

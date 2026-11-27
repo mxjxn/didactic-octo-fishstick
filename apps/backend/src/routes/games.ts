@@ -119,6 +119,17 @@ router.post('/quick-start', requireAuth, async (req, res) => {
   }
 })
 
+// Public game lookup by invite code — share links preview the game without joining
+router.get('/by-code/:code', async (req, res) => {
+  try {
+    const game = await gameService.getGameByCode(req.params.code)
+    res.json(game)
+  } catch (error) {
+    console.error('Error getting game by code:', error)
+    res.status(404).json({ error: 'Game not found' })
+  }
+})
+
 // Get game state (no auth — discoverable)
 router.get('/:gameId', async (req, res) => {
   try {

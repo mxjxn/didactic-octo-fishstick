@@ -478,6 +478,15 @@ export class GameService {
     return gameStateToServerGame(state, game)
   }
 
+  // Public lookup by invite code — powers share links (/g/CODE) without joining
+  async getGameByCode(inviteCode: string): Promise<ServerGame> {
+    const resolved = await prisma.game.findUnique({
+      where: { inviteCode: inviteCode.toUpperCase() },
+    })
+    if (!resolved) throw new Error('Game not found')
+    return this.getGame(resolved.id)
+  }
+
   async getMyGames(farcasterFid: number): Promise<ServerGame[]> {
     const user = await prisma.user.findUnique({
       where: { farcasterFid },

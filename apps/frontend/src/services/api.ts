@@ -45,6 +45,12 @@ export const apiClient = {
     return response.data
   },
 
+  // Public lookup by invite code — share-link previews (no join, no auth)
+  async getGameByCode(code: string): Promise<LobbyGame> {
+    const response = await axios.get(`${API_BASE_URL}/games/by-code/${encodeURIComponent(code)}`)
+    return response.data
+  },
+
   // Attack: fromTerritoryId, toTerritoryId, optional attackerDiceCount — auth determines player
   async attack(gameId: string, fromTerritoryId: string, toTerritoryId: string, attackerDiceCount?: number) {
     const response = await axios.post(`${API_BASE_URL}/games/${gameId}/attack`, {

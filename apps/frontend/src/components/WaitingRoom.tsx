@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { apiClient, LobbyGame } from '../services/api'
 import { GameState } from '../types'
 
@@ -15,6 +15,7 @@ export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, o
   const isCreator = game.creatorFid === fid
   const canStart = isCreator && game.players.length >= 2
   const botCount = game.players.filter(p => p.isBot).length
+  const [copied, setCopied] = useState(false)
 
   // Poll while waiting: show joins live, jump into the game when the host starts it
   useEffect(() => {
@@ -57,22 +58,52 @@ export default function WaitingRoom({ game, fid, onGameStarted, onGameUpdated, o
   }
 
   const shareUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}?code=${game.inviteCode}`
+    ? `${window.location.origin}/g/${game.inviteCode}`
     : ''
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+
+  const handleCopyLink = async () => {
+    if (!shareUrl) return
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // clipboard denied — the URL is still shown on screen to copy manually
+    }
+  }
+
+  const handleShare = async () => {
+    if (!shareUrl) return
+    try {
+      await navigator.share({ title: 'NetSiege', text: 'Join my Risk game', url: shareUrl })
+    } catch {
+      // user dismissed the share sheet
+    }
+  }
 
   return (
     <div className="waiting-room">
       <h2>Waiting Room</h2>
 
       <div className="waiting-code">
-        <p>Invite Code:</p>
+        <p>Invite friends:</p>
         <div className="waiting-code-display">
-          <span className="code-text">{game.inviteCode}</span>
-          <button className="lobby-btn small" onClick={handleCopyCode}>Copy</button>
+          <span className="code-text url">{shareUrl}</span>
+          <button className="lobby-btn small" onClick={handleCopyLink}>
+            {copied ? 'Copied ✓' : 'Copy Link'}
+          </button>
         </div>
-        {shareUrl && (
-          <p className="waiting-share-url">{shareUrl}</p>
+        {canNativeShare && (
+          <button className="lobby-btn small share-btn" onClick={handleShare}>
+            📤 Share
+          </button>
         )}
+        <p className="waiting-code-raw">
+          Code: <span className="code-text">{game.inviteCode}</span>
+          <button className="lobby-btn small" onClick={handleCopyCode}>Copy</button>
+        </p>
       </div>
 
       <div className="waiting-players">
