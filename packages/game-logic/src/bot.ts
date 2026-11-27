@@ -193,25 +193,21 @@ function botFortifyPhase(state: GameState, botFid: number): GameState {
 
   if (interior.length === 0 || borders.length === 0) return current
 
-  // Move armies from one interior territory toward the nearest border
+  // One chained fortify per turn: move all surplus armies from one interior
+  // territory straight to the border it feeds (executeFortify validates the
+  // owned-connection path itself).
   for (const source of interior) {
     const path = findPathToBorder(current, source.id, borders)
     if (!path || path.length < 2) continue
 
-    // Hop armies along the owned path (executeFortify is adjacent-only).
-    // Each hop moves all surplus armies; each waypoint keeps 1 behind.
     const moveCount = source.armies - 1
     if (moveCount <= 0) continue
 
-    let moved = moveCount
-    for (let i = 0; i < path.length - 1; i++) {
-      const from = path[i]
-      const to = path[i + 1]
-      try {
-        current = executeFortify(current, from, to, moved, botFid)
-      } catch {
-        break // Can't move (not owned/adjacent) — stop this chain
-      }
+    const target = path[path.length - 1]
+    try {
+      current = executeFortify(current, source.id, target, moveCount, botFid)
+    } catch {
+      continue // Try the next interior territory
     }
     break // Only one fortify move per turn
   }

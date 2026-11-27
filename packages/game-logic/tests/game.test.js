@@ -183,11 +183,66 @@ test('executeFortify moves armies and validates ownership/adjacency/count', () =
   game = executeFortify(game, 'a1', 'a2', 2, P1_FID)
   assert.equal(game.territories.find(t => t.id === 'a1').armies, 4)
   assert.equal(game.territories.find(t => t.id === 'a2').armies, 5)
-
+  assert.equal(game.hasFortified, true)
   assert.throws(() => executeFortify(twoPlayerState({ phase: 'fortify' }), 'a1', 'b2', 1, P1_FID), /not adjacent|must own both/)
   assert.throws(() => executeFortify(twoPlayerState({ phase: 'fortify' }), 'b1', 'b2', 1, P2_FID), /Not your turn/)
   assert.throws(() => executeFortify(twoPlayerState({ phase: 'fortify' }), 'a1', 'a2', 6, P1_FID), /Not enough armies/)
   assert.throws(() => executeFortify(twoPlayerState({ phase: 'attack' }), 'a1', 'a2', 1, P1_FID), /Not in fortify phase/)
+  // One fortify move per turn
+  assert.throws(() => executeFortify(game, 'a2', 'a1', 1, P1_FID), /Already fortified/)
+  assert.throws(() => executeFortify(game, 'a1', 'a2', 1, P1_FID), /Already fortified/)
+  // Same-territory move is rejected
+  assert.throws(() => executeFortify(twoPlayerState({ phase: 'fortify' }), 'a1', 'a1', 1, P1_FID), /same territory/)
+})
+
+test('executeFortify allows a chained move through connected owned territories', () => {
+  // t1-t2-t3 owned chain (t1 not adjacent to t3); enemy b1 adjacent only to t1.
+  const chained = {
+    id: 'g2',
+    status: 'active',
+    currentPlayerId: 'p1',
+    players: [mkPlayer('p1', 100, 'Alice'), mkPlayer('p2', 200, 'Bob')],
+    phase: 'fortify',
+    territories: [
+      mkTerritory('t1', 'p1', 5, ['t2', 'b1']),
+      mkTerritory('t2', 'p1', 2, ['t1', 't3']),
+      mkTerritory('t3', 'p1', 2, ['t2']),
+      mkTerritory('b1', 'p2', 3, ['t1']),
+    ],
+  }
+  const game = executeFortify(chained, 't1', 't3', 4, P1_FID)
+  assert.equal(game.territories.find(t => t.id === 't1').armies, 1)
+  assert.equal(game.territories.find(t => t.id === 't3').armies, 6)
+  assert.equal(game.hasFortified, true)
+  // Enemy territory is never a valid destination even though it is adjacent
+  assert.throws(() => executeFortify(chained, 't1', 'b1', 1, P1_FID), /must own both/)
+  // Reverse direction through the chain works too
+  const reversed = executeFortify(chained, 't3', 't1', 1, P1_FID)
+  assert.equal(reversed.territories.find(t => t.id === 't1').armies, 6)
+})
+
+test('executeFortify resets its one-move allowance on the next turn', () => {
+  // p1 fortifies, ends turn; p2 (who owns the b1+b2 chain) can then fortify
+  let game = twoPlayerState({ phase: 'fortify' })
+  game = executeFortify(game, 'a1', 'a2', 2, P1_FID)
+  assert.equal(game.hasFortified, true)
+  game = executeEndTurn(game, P1_FID)
+  assert.equal(game.phase, 'placement')
+  assert.equal(game.hasFortified, false)
+  assert.equal(game.currentPlayerId, 'p2')
+  game = executePlaceArmies(game, 'b1', 1, P2_FID)
+  game = executeAdvancePhase(game, P2_FID) // placement -> attack
+  game = executeAdvancePhase(game, P2_FID) // attack -> fortify
+  game = executeFortify(game, 'b1', 'b2', 1, P2_FID)
+  assert.equal(game.territories.find(t => t.id === 'b2').armies, 2)
+  assert.equal(game.hasFortified, true)
+})
+
+test('executeFortify on a legacy state without hasFortified works (undefined = allowed)', () => {
+  const legacy = { ...twoPlayerState({ phase: 'fortify' }) }
+  delete legacy.hasFortified
+  const moved = executeFortify(legacy, 'a1', 'a2', 1, P1_FID)
+  assert.equal(moved.hasFortified, true)
 })
 
 test('executeEndTurn rotates players, resets phase, grants reinforcements', () => {

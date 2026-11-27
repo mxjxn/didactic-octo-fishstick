@@ -10,11 +10,10 @@ _(nothing in flight — pick from Ready)_
 
 ## ▶️ Ready
 
-- **[UX-01] P0 · M · G2+U1 — Fortify correctness pass.** Enforce once-per-turn fortify (state flag + tests); adopt **chained** fortify as default (one move through owned-connected path — the field's classic default, Conquer Club's most popular option); fortify UI only in fortify phase (kill the attack-phase modal trap); error toasts while in there. _Evidence: game.ts:205-248, App.tsx:218-226._
 - **[UX-02] P1 · M · U2 — Map legibility on phone.** Zoom/pan on the SVG + minimum effective label size (RGD ships UI-scale and name toggles for exactly this). Direction needs Max's eye: (a) pinch/zoom, (b) bigger nodes + labels, (c) long-press detail sheet. _Evidence: MapRenderer.tsx:104-145._
 - **[UX-03] P1 · L · G1 — Risk cards & set trading.** Research-validated design: territory deck, 3-card sets (3-same / 3-different), earn on conquest, **5-card hand cap with forced trade**, auto-detected tradable sets with badge + one-tap trade, escalating values 4,6,8,10... cap 20 (CC's proven default) or fixed-8 (plan §3). Retention dial on every platform.
 - **[UX-04] P1 · M · G3 — Bounded games.** Turn limit option + capitals/territory-objective win conditions (plan §2.1). Research: "There needs to be a turn limit option" + BGG "too long for the diversity of actions." Cuts multi-hour endgame slogs.
-- **[UX-05] P1 · S · U4 — Error toasts.** Wrap api calls; replace console.error paths. Misclick feedback is a top-3 player complaint field-wide.
+- **[UX-05] P1 · S · U4 — Error toasts (remaining surfaces).** Core game actions shipped with UX-01 (place/attack/occupy/fortify/advance/end/reset all toast). Remaining: lobby/join/start failures, feed fetch. Misclick feedback is a top-3 player complaint field-wide.
 
 ## 📋 Backlog
 
@@ -32,6 +31,7 @@ _(nothing in flight — pick from Ready)_
 
 ## ✅ Shipped (Nov 26)
 
+- **[UX-01] P0 — Fortify correctness (Nov 27, autonomous overnight run).** Once-per-turn guard (`hasFortified` on GameState + `Game.hasFortified` DB column, reset on endTurn and reset-turn); **chained fortify** as the rule (one move through owned-connected path, Conquer Club's most popular setting); attack-phase fortify modal trap killed (own-tap retargets the attacker instead); reachable destinations get a dashed blue ring while choosing; "✓ armies moved" state hint; error toasts on every game action; bot fortify now one chained move. E2E-verified live: chained move 27→1/1→27 exact, second fortify 400 "Already fortified this turn", reset-turn restores the allowance, endTurn resets it, 4 bot turns completed under the new rule. Tests 41/41.
 - Adjacency connection lines: visible, data-driven, selection highlight, toggle (alaska-kamchatka wrap stubs).
 - Player dash: color chips, you-marker, turn ring, live army/territory counts.
 - Post-conquest occupy stepper (RGD-equivalent must-move, without the mandatory-slider friction).

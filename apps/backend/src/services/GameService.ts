@@ -70,6 +70,7 @@ function dbToGameState(game: DbGame): GameState {
     status: game.status as GameState['status'],
     currentPlayerId: game.currentPlayerId || '',
     phase: game.phase as GameState['phase'],
+    hasFortified: (game as { hasFortified?: boolean }).hasFortified === true,
     winner: game.winner || undefined,
     mapId: game.mapId || 'classic',
     players: game.players.map(p => ({
@@ -199,6 +200,7 @@ export class GameService {
         status: state.status,
         currentPlayerId: state.currentPlayerId,
         phase: state.phase,
+        hasFortified: state.hasFortified === true,
         winner: state.winner || null,
         turnExpiresAt: turnExpiresAt ?? undefined,
       },

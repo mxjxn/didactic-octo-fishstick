@@ -24,6 +24,8 @@ export interface GameState {
   players: Player[]
   territories: Territory[]
   phase: 'placement' | 'attack' | 'fortify'
+  /** True once the player has used their single fortify move this turn. */
+  hasFortified?: boolean
   /** Which map package definition this game is played on (defaults to 'classic'). */
   mapId?: string
   winner?: string

@@ -212,6 +212,11 @@ export function executeFortify(game: GameState, fromTerritoryId: string, toTerri
     throw new Error('Not in fortify phase')
   }
 
+  // One fortify move per turn (classic rule; enforced everywhere in the field)
+  if (game.hasFortified) {
+    throw new Error('Already fortified this turn — one move per turn')
+  }
+
   const fromTerritory = game.territories.find(t => t.id === fromTerritoryId)
   const toTerritory = game.territories.find(t => t.id === toTerritoryId)
 
@@ -223,8 +228,14 @@ export function executeFortify(game: GameState, fromTerritoryId: string, toTerri
     throw new Error('You must own both territories')
   }
 
-  if (!fromTerritory.neighbors.includes(toTerritoryId)) {
-    throw new Error('Territories are not adjacent')
+  if (fromTerritoryId === toTerritoryId) {
+    throw new Error('Cannot fortify to the same territory')
+  }
+
+  // Chained fortify: the destination must be reachable through an unbroken
+  // chain of your own territories (adjacent-only is the degenerate case).
+  if (!isOwnedConnected(game, player.id, fromTerritoryId, toTerritoryId)) {
+    throw new Error('No connected path of your territories between them')
   }
 
   if (fromTerritory.armies <= armies) {
@@ -244,7 +255,32 @@ export function executeFortify(game: GameState, fromTerritoryId: string, toTerri
   return {
     ...game,
     territories: newTerritories,
+    hasFortified: true,
   }
+}
+
+// BFS over the player's owned territories: is `toId` reachable from `fromId`
+// through an unbroken owned chain?
+function isOwnedConnected(game: GameState, ownerId: string, fromId: string, toId: string): boolean {
+  if (fromId === toId) return true
+  const byId = new Map(game.territories.map(t => [t.id, t]))
+  const visited = new Set<string>([fromId])
+  const queue: string[] = [fromId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    const t = byId.get(cur)
+    if (!t) continue
+    for (const nId of t.neighbors) {
+      if (visited.has(nId)) continue
+      const n = byId.get(nId)
+      if (n && n.ownerId === ownerId) {
+        if (nId === toId) return true
+        visited.add(nId)
+        queue.push(nId)
+      }
+    }
+  }
+  return false
 }
 
 // Post-conquest occupation: move extra armies from the attacking territory
@@ -469,5 +505,6 @@ export function executeEndTurn(game: GameState, playerId: number): GameState {
     currentPlayerId: nextPlayer.id,
     players: newPlayers,
     phase: 'placement',
+    hasFortified: false, // fresh turn: fortify allowance resets
   }
 }

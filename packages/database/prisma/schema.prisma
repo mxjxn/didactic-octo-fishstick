@@ -32,6 +32,7 @@ model Game {
   turnTimerHours  Int       @default(24)
   mapId           String    @default("classic")
   turnNumber      Int       @default(0) // increments on endTurn; guards reset-turn snapshots
+  hasFortified    Boolean   @default(false) // one fortify move per turn (chained rule)
   turnStartState  String?   // JSON snapshot of GameState at the start of the current turn (reset-turn/undo)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt

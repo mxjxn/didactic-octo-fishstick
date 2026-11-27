@@ -11,6 +11,7 @@ interface MapRendererProps {
   phase: 'placement' | 'attack' | 'fortify'
   yourPlayerId?: string // player ID for placement highlighting
   showLinks?: boolean // adjacency connection lines (toggleable)
+  reachableIds?: string[] // chained-fortify destinations to outline during fortify phase
 }
 
 const PLAYER_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c']
@@ -36,9 +37,11 @@ const MapRenderer = ({
   phase,
   yourPlayerId,
   showLinks = true,
+  reachableIds,
 }: MapRendererProps) => {
   const { viewBox } = mapDef
   const padding = 30
+  const reachableSet = new Set(reachableIds || [])
 
   const territoryMap = new Map(territories.map(t => [t.id, t]))
   const territoryDefMap = new Map(mapDef.territories.map(t => [t.id, t]))
@@ -132,6 +135,22 @@ const MapRenderer = ({
                 strokeWidth={isSelected ? 3 : 1.5}
                 opacity={territory?.ownerId ? 0.85 : 0.4}
               />
+
+              {/* Chained-fortify destination ring (fortify phase, while selecting) */}
+              {reachableSet.has(def.id) && (
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={23}
+                  fill="none"
+                  stroke="#60a5fa"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  opacity={0.85}
+                  pointerEvents="none"
+                  className="reachable-ring"
+                />
+              )}
 
               {/* Army count */}
               {territory && territory.armies > 0 && (

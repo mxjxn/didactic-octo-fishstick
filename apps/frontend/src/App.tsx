@@ -20,6 +20,30 @@ interface FarcasterContext {
 
 type AppView = 'landing' | 'waiting' | 'playing'
 
+// Territories reachable from `fromId` through an unbroken chain of the given
+// player's own territories — the chained-fortify target set.
+function computeFortifyReachable(gameState: GameState, ownerId: string, fromId: string): string[] {
+  const byId = new Map(gameState.territories.map(t => [t.id, t]))
+  const visited = new Set<string>([fromId])
+  const reachable: string[] = []
+  const queue: string[] = [fromId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    const t = byId.get(cur)
+    if (!t) continue
+    for (const nId of t.neighbors) {
+      if (visited.has(nId)) continue
+      const n = byId.get(nId)
+      if (n && n.ownerId === ownerId) {
+        visited.add(nId)
+        reachable.push(nId)
+        queue.push(nId)
+      }
+    }
+  }
+  return reachable
+}
+
 function App() {
   const [isReady, setIsReady] = useState(false)
   const [context, setContext] = useState<FarcasterContext | null>(null)
@@ -46,6 +70,20 @@ function App() {
     })
   }
   const battleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const showToast = (msg: string) => {
+    setToast(msg)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 2600)
+  }
+
+  // Pull the human-readable message out of an axios/API error
+  const errMsg = (err: unknown): string => {
+    const e = err as { response?: { data?: { error?: string } }; message?: string }
+    return e?.response?.data?.error || e?.message || 'Something went wrong'
+  }
 
   // Poll game state while playing — keeps the board fresh when others take their turns
   useEffect(() => {
@@ -202,21 +240,86 @@ function App() {
     }
 
     // Attack phase — two-click select
-    if (!selectedTerritory) {
-      if (territory.ownerId === currentPlayer.id && territory.armies > 1) {
-        setSelectedTerritory(territoryId)
+    if (gameState.phase === 'attack') {
+      if (!selectedTerritory) {
+        if (territory.ownerId === currentPlayer.id && territory.armies > 1) {
+          setSelectedTerritory(territoryId)
+        }
+      } else {
+        if (territoryId === selectedTerritory) {
+          setSelectedTerritory(null)
+          return
+        }
+
+        const fromTerritory = gameState.territories.find(t => t.id === selectedTerritory)
+        if (!fromTerritory) return
+
+        if (territory.ownerId === currentPlayer.id) {
+          // Switch the attacker selection to this territory (fortifying is a
+          // fortify-phase action — never offer it here)
+          setSelectedTerritory(territory.armies > 1 ? territoryId : null)
+        } else if (fromTerritory.neighbors.includes(territoryId)) {
+          // Attack enemy adjacent territory
+          try {
+            const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId, attackDice ?? undefined)
+            setGameState(updated)
+            if (updated.lastAttack) {
+              setLastBattle(updated.lastAttack)
+              if (battleTimer.current) clearTimeout(battleTimer.current)
+              battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
+            }
+            // Conquered: offer to march extra armies in (unless nothing left to move)
+            if (updated.lastAttack?.conquered) {
+              const fromAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === fromTerritory.id)
+              const toAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === territoryId)
+              if (fromAfter && toAfter && fromAfter.armies > 1) {
+                setOccupyMove({
+                  fromId: fromAfter.id,
+                  toId: toAfter.id,
+                  toName: toAfter.name,
+                  max: fromAfter.armies - 1,
+                  count: fromAfter.armies - 1,
+                })
+              }
+            }
+            fetchFeed(gameState.id)
+            setSelectedTerritory(null)
+            setAttackDice(null)
+          } catch (err) {
+            console.error('Attack failed:', err)
+            showToast(errMsg(err))
+          }
+        } else {
+          showToast('Not adjacent — pick a connected territory')
+        }
       }
-    } else {
+      return
+    }
+
+    // Fortify phase — one chained move per turn
+    if (gameState.phase === 'fortify') {
+      if (gameState.hasFortified) {
+        if (territoryId === selectedTerritory) setSelectedTerritory(null)
+        else if (territory.ownerId === currentPlayer.id) showToast('Already fortified this turn — end your turn')
+        return
+      }
+      if (territory.ownerId !== currentPlayer.id || territory.armies <= 1) {
+        if (territoryId === selectedTerritory) setSelectedTerritory(null)
+        return
+      }
+      if (!selectedTerritory) {
+        setSelectedTerritory(territoryId)
+        return
+      }
       if (territoryId === selectedTerritory) {
         setSelectedTerritory(null)
         return
       }
-
       const fromTerritory = gameState.territories.find(t => t.id === selectedTerritory)
       if (!fromTerritory) return
-
-      if (territory.ownerId === currentPlayer.id) {
-        // Fortify — owned adjacent territory
+      const reachable = computeFortifyReachable(gameState, currentPlayer.id, selectedTerritory)
+      if (reachable.includes(territoryId)) {
+        // Chained fortify: through any connected owned territories
         setFortifyModal({
           open: true,
           fromId: fromTerritory.id,
@@ -224,37 +327,10 @@ function App() {
           maxArmies: fromTerritory.armies - 1
         })
         setSelectedTerritory(null)
-      } else if (fromTerritory.neighbors.includes(territoryId)) {
-        // Attack enemy adjacent territory
-        try {
-          const updated = await apiClient.attack(gameState.id, fromTerritory.id, territoryId, attackDice ?? undefined)
-          setGameState(updated)
-          if (updated.lastAttack) {
-            setLastBattle(updated.lastAttack)
-            if (battleTimer.current) clearTimeout(battleTimer.current)
-            battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
-          }
-          // Conquered: offer to march extra armies in (unless nothing left to move)
-          if (updated.lastAttack?.conquered) {
-            const fromAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === fromTerritory.id)
-            const toAfter = updated.territories.find((t: { id: string; armies: number }) => t.id === territoryId)
-            if (fromAfter && toAfter && fromAfter.armies > 1) {
-              setOccupyMove({
-                fromId: fromAfter.id,
-                toId: toAfter.id,
-                toName: toAfter.name,
-                max: fromAfter.armies - 1,
-                count: fromAfter.armies - 1,
-              })
-            }
-          }
-          fetchFeed(gameState.id)
-          setSelectedTerritory(null)
-          setAttackDice(null)
-        } catch (err) {
-          console.error('Attack failed:', err)
-        }
+      } else {
+        showToast('Not connected through your territories')
       }
+      return
     }
   }
 
@@ -271,6 +347,7 @@ function App() {
       fetchFeed(gameState.id)
     } catch (err) {
       console.error('Fortify failed:', err)
+      showToast(errMsg(err))
     }
     setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })
   }
@@ -294,6 +371,7 @@ function App() {
       }
     } catch (err) {
       console.error('Place armies failed:', err)
+      showToast(errMsg(err))
     }
   }
 
@@ -305,6 +383,7 @@ function App() {
       fetchFeed(gameState.id)
     } catch (err) {
       console.error('Occupation failed:', err)
+      showToast(errMsg(err))
     }
     setOccupyMove(null)
   }
@@ -321,6 +400,7 @@ function App() {
       fetchFeed(gameState.id)
     } catch (error) {
       console.error('Advance phase failed:', error)
+      showToast(errMsg(error))
     }
   }
 
@@ -334,6 +414,7 @@ function App() {
       fetchFeed(gameState.id)
     } catch (error) {
       console.error('End turn failed:', error)
+      showToast(errMsg(error))
     }
   }
 
@@ -350,6 +431,7 @@ function App() {
       fetchFeed(gameState.id)
     } catch (error) {
       console.error('Reset turn failed:', error)
+      showToast(errMsg(error))
     }
   }
 
@@ -442,6 +524,11 @@ function App() {
     const maxDiceForSelection = selTerr ? Math.min(3, selTerr.armies - 1) : 0
     const selBordersEnemy = selTerr ? gameState.territories.some(t => t.ownerId !== currentPlayer?.id && selTerr.neighbors.includes(t.id)) : false
 
+    // Chained-fortify target set: outline while picking a destination
+    const fortifyReachableIds = gameState.phase === 'fortify' && selectedTerritory && !gameState.hasFortified && currentPlayer
+      ? computeFortifyReachable(gameState, currentPlayer.id, selectedTerritory)
+      : []
+
     return (
       <div className="app">
         <PlayerInfo
@@ -467,6 +554,7 @@ function App() {
             phase={gameState.phase}
             yourPlayerId={currentPlayer?.id}
             showLinks={showLinks}
+            reachableIds={fortifyReachableIds}
           />
           <button
             className={`links-toggle ${showLinks ? '' : 'off'}`}
@@ -563,7 +651,14 @@ function App() {
               </>
             )}
             {gameState.phase === 'fortify' && (
-              <button onClick={handleEndTurn}>End Turn</button>
+              <>
+                {gameState.hasFortified ? (
+                  <span className="fortified-hint">✓ armies moved</span>
+                ) : (
+                  <span className="placement-hint">Tap a territory, then a connected one — one move</span>
+                )}
+                <button onClick={handleEndTurn}>End Turn</button>
+              </>
             )}
             {gameState.canResetTurn && (
               <button className="reset-btn" onClick={handleResetTurn}>↩️ Reset Turn</button>
@@ -588,6 +683,8 @@ function App() {
           onConfirm={handleFortifyConfirm}
           onCancel={() => setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })}
         />
+
+        {toast && <div className="toast" role="status">{toast}</div>}
 
         <ActivityFeed
           entries={feedEntries}
