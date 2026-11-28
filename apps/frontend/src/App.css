@@ -1207,6 +1207,17 @@ h1 {
 .gate-main { display: flex; flex-direction: column; gap: 28px; width: 100%; }
 .gate-how h2 { margin: 0 0 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #9a9a9a; }
 .gate-how p { margin: 0; font-size: 0.95rem; line-height: 1.5; max-width: 46ch; }
+.gate-client-signin {
+  margin-top: 14px;
+  padding: 12px 22px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  background: #6fcf6f;
+  color: #0b1220;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+}
 .gate-dev {
   display: flex;
   flex-wrap: wrap;

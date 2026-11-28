@@ -4,6 +4,7 @@ import dotenv from 'dotenv'
 import path from 'path'
 import gameRoutes from './routes/games'
 import authRoutes from './routes/auth'
+import hypersnapRoutes from './routes/hypersnap'
 
 dotenv.config()
 
@@ -16,14 +17,18 @@ app.use(express.json())
 // API Routes
 app.use('/api/auth', authRoutes)
 app.use('/api/games', gameRoutes)
+app.use('/api/hypersnap', hypersnapRoutes)
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' })
 })
 
-// Serve frontend static files
+// Serve frontend static files. dotfiles:'allow' — the miniapp manifest at
+// /.well-known/farcaster.json is what Hypersnap clients fetch to verify and
+// embed the app (manifest.webhookUrl points at the node's token webhook, so
+// the clients handle notification opt-in end-to-end).
 const frontendDist = path.join(__dirname, '../../frontend/dist')
-app.use(express.static(frontendDist))
+app.use(express.static(frontendDist, { dotfiles: 'allow' }))
 
 // SPA fallback — serve index.html for all non-API routes
 app.get('*', (req, res) => {

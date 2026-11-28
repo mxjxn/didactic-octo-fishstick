@@ -1,0 +1,9 @@
+{
+  "miniapp": {
+    "name": "NetSiege",
+    "iconUrl": "https://netsiege.mxjxn.com/icon.png",
+    "homeUrl": "https://netsiege.mxjxn.com",
+    "description": "A game of conquest on Hypersnap — take territory, hold the net.",
+    "splashBackgroundColor": "#0b1220"
+  }
+}

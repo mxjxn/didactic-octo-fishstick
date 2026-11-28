@@ -1,4 +1,3 @@
-import { NeynarAPIClient } from '@neynar/nodejs-sdk'
 import { GameState, Player, Territory } from '@farcaster-risk/game-logic'
 import { prisma } from '@farcaster-risk/database'
 import {
@@ -19,9 +18,7 @@ import {
 } from '@farcaster-risk/game-logic'
 import { getMap, mapHas } from '@farcaster-risk/maps'
 import { nextNumId } from './accounts'
-
-const NEYNAR_API_KEY = process.env.NEYNAR_API_KEY || ''
-const MINIAPP_URL = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
+import { getUserData, sendNotification } from './hypersnap'
 
 const DEFAULT_TURN_HOURS = 24
 const MAX_TURN_HOURS = 48
@@ -129,27 +126,20 @@ function setTurnExpiry(game: DbGame): Date {
 }
 
 export class GameService {
-  private neynarClient: NeynarAPIClient | null = null
   private timerInterval: NodeJS.Timeout | null = null
 
   constructor() {
-    if (NEYNAR_API_KEY) {
-      this.neynarClient = new NeynarAPIClient(NEYNAR_API_KEY)
-    }
+    // Hypersnap integration is stateless (public node reads + the miniapp
+    // frame pipeline) — no client to construct. All network calls live in
+    // services/hypersnap.ts; notifications are inert until
+    // HYPERSNAP_APP_ID/SEND_SECRET are set (see public/register.html).
     this.startTurnTimer()
   }
 
+  // Hypersnap profile lookup (free public node read). Falls back to a neutral
+  // placeholder if the node is unreachable — the game never hard-depends on it.
   async getUserData(farcasterFid: number) {
-    if (!this.neynarClient) {
-      return { fid: farcasterFid, username: `Player${farcasterFid}`, displayName: `Player ${farcasterFid}` }
-    }
-    try {
-      const user = await this.neynarClient.fetchBulkUsers([farcasterFid])
-      const userData = user.users[0]
-      return { fid: userData.fid, username: userData.username, displayName: userData.display_name }
-    } catch {
-      return { fid: farcasterFid, username: `Player${farcasterFid}`, displayName: `Player ${farcasterFid}` }
-    }
+    return getUserData(farcasterFid)
   }
 
   async findGameByUser(userId: string) {
@@ -618,43 +608,14 @@ export class GameService {
   }
 
   private async sendTurnNotification(targetFid: number): Promise<void> {
-    if (!NEYNAR_API_KEY) {
-      console.warn('[notify] No NEYNAR_API_KEY, skipping notification')
-      return
-    }
-
-    const uuid = crypto.randomUUID()
-    const body = {
-      notification: {
-        title: '⚔️ Your turn!',
-        body: "It's your turn in NetSiege. Don't let your timer run out!",
-        target_url: MINIAPP_URL,
-        uuid,
-      },
-      target_fids: [targetFid],
-    }
-
-    try {
-      const res = await fetch('https://api.neynar.com/v2/farcaster/frame/notifications/', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': NEYNAR_API_KEY,
-        },
-        body: JSON.stringify(body),
-      })
-
-      if (!res.ok) {
-        const text = await res.text()
-        console.error(`[notify] Neynar API error ${res.status}: ${text}`)
-        return
-      }
-
-      const result: any = await res.json()
-      console.log(`[notify] Sent to fid=${targetFid} — success=${result.success_count}, fail=${result.failure_count}`)
-    } catch (err) {
-      console.error('[notify] Network error:', err)
-    }
+    // Through the Hypersnap miniapp frame pipeline (x-api-key auth, app_id
+    // from app.create). Inert + logged until HYPERSNAP_APP_ID/SEND_SECRET are
+    // set in .env — then push goes to every user who added the app.
+    await sendNotification(
+      targetFid,
+      '⚔️ Your turn!',
+      "It's your turn in NetSiege. Don't let your timer run out!",
+    )
   }
 
   // --- Activity Feed ---

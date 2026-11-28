@@ -6,7 +6,14 @@ import { authClient, MeUser } from '../services/api'
 // clients ship, the embedded handshake handles every real player).
 // Guests and recovery codes are dead: no writing down characters to play.
 
-export function Gate({ onSignedIn }: { onSignedIn: (user: MeUser) => void }) {
+export function Gate({
+  onSignedIn,
+  onClientSignIn,
+}: {
+  onSignedIn: (user: MeUser) => void
+  /** Embedded mode: retry the client's Quick Auth sign-in (wallet-verified). */
+  onClientSignIn?: () => void
+}) {
   const [fid, setFid] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +63,11 @@ export function Gate({ onSignedIn }: { onSignedIn: (user: MeUser) => void }) {
             Open NetSiege inside your Hypersnap client — your identity rides
             in with you, no sign-up, nothing to write down.
           </p>
+          {onClientSignIn && (
+            <button type="button" className="gate-client-signin" onClick={onClientSignIn}>
+              Sign in with your client account
+            </button>
+          )}
         </div>
 
         <form className="gate-dev" onSubmit={handleDevSignIn}>

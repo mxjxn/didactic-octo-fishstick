@@ -2,9 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" href="/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="NetSiege — a game of territory on Hypersnap, the decentralized network sieging the net back." />
+    <meta property="og:title" content="NetSiege" />
+    <meta property="og:description" content="A game of conquest on Hypersnap — take territory, hold the net." />
+    <meta property="og:image" content="https://netsiege.mxjxn.com/og-image.png" />
+    <!-- Miniapp embed card for Hypersnap clients (cast embeds / rich previews):
+         launch button + splash. Client metadata comes from
+         /.well-known/farcaster.json (see public/.well-known). -->
+    <meta name="fc:miniapp" content='{&#10;  &quot;version&quot;: &quot;vNext&quot;,&#10;  &quot;imageUrl&quot;: &quot;https://netsiege.mxjxn.com/og-image.png&quot;,&#10;  &quot;button&quot;: {&quot;title&quot;: &quot;Play NetSiege&quot;, &quot;action&quot;: {&quot;type&quot;: &quot;launch_miniapp&quot;, &quot;name&quot;: &quot;NetSiege&quot;, &quot;url&quot;: &quot;https://netsiege.mxjxn.com&quot;, &quot;splashBackgroundColor&quot;: &quot;#0b1220&quot;}}&#10;}' />
     <title>NetSiege — Hypersnap-native Risk</title>
   </head>
   <body>

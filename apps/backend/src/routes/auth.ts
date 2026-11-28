@@ -13,6 +13,7 @@ import {
   destroySession,
 } from '../services/accounts'
 import { requireAuth } from '../middleware/auth'
+import { getUserData, issueNonce, verifyQuickAuth } from '../services/hypersnap'
 
 const router = Router()
 
@@ -56,32 +57,62 @@ router.post('/name', requireAuth, async (req, res) => {
 })
 
 // Identity bridge — THE sign-in path, Hypersnap-only.
-// Embedded (miniapp context): the client supplies its FID via SDK context and
-// this keys/creates the account. Plain browser: the dev/test gate posts an
-// FID here until consumer Hypersnap clients ship. DEV TRUST LEVEL: a raw
-// client-sent FID is impersonation by design — harden with the signed HS
-// handshake (protobuf + ed25519 + signer check over HTTPS) before treating
-// it as real security.
+//
+// Two ways in:
+//  1. Quick Auth (real security): the miniapp client's signIn action returns a
+//     custody-signed SIWF message + signature. We verify the EIP-191 recovery
+//     against the fid's on-chain custody/auth addresses via the node's public
+//     user read, with a server-issued single-use nonce. Nothing is trusted
+//     from the client except the signature itself.
+//  2. Dev/test gate (DEV TRUST — raw client-sent FID, impersonation by design):
+//     plain-browser playtesting until consumer Hypersnap clients are the norm.
+//     Remove before treating accounts as real.
+router.get('/nonce', (req, res) => {
+  const rl = rateLimit(`nonce:${clientIp(req)}`, 60, 60 * 60 * 1000)
+  if (!rl.ok) return res.status(429).json({ error: 'Too many requests' })
+  res.json({ nonce: issueNonce() })
+})
+
 router.post('/miniapp', async (req, res) => {
   try {
     const rl = rateLimit(`miniapp:${clientIp(req)}`, 20, 60 * 60 * 1000)
     if (!rl.ok) return res.status(429).json({ error: 'Too many requests' })
 
-    const fid = Number(req.body?.fid)
-    if (!Number.isInteger(fid) || fid <= 0) {
-      return res.status(400).json({ error: 'Invalid miniapp identity' })
+    let fid: number
+    let username: string
+
+    const message = typeof req.body?.message === 'string' ? req.body.message : null
+    const signature = typeof req.body?.signature === 'string' ? req.body.signature : null
+
+    if (message && signature) {
+      // Quick Auth — verified sign-in
+      const verdict = await verifyQuickAuth(message, signature)
+      if (!verdict.ok) {
+        return res.status(401).json({ error: verdict.error })
+      }
+      fid = verdict.fid
+      const profile = await getUserData(fid)
+      username = profile.username || profile.displayName || `Player${fid}`
+    } else {
+      // Dev/test path — raw FID, dev trust only
+      fid = Number(req.body?.fid)
+      if (!Number.isInteger(fid) || fid <= 0) {
+        return res.status(400).json({ error: 'Invalid miniapp identity' })
+      }
+      const rawName = typeof req.body?.username === 'string' ? req.body.username : `Player${fid}`
+      username = rawName
     }
-    const rawName = typeof req.body?.username === 'string' ? req.body.username : `Player${fid}`
-    const check = validateDisplayName(rawName)
-    const username = check.ok ? check.name : `Player${fid}`
+
+    const check = validateDisplayName(username)
+    const safeName = check.ok ? check.name : `Player${fid}`
 
     let user = await prisma.user.findUnique({ where: { farcasterFid: fid } })
     if (!user) {
       user = await prisma.user.create({
-        data: { farcasterFid: fid, username, numId: await nextNumId() },
+        data: { farcasterFid: fid, username: safeName, numId: await nextNumId() },
       })
-    } else if (user.username !== username) {
-      user = await prisma.user.update({ where: { id: user.id }, data: { username } })
+    } else if (user.username !== safeName) {
+      user = await prisma.user.update({ where: { id: user.id }, data: { username: safeName } })
     }
     const token = await createSession(user.id)
     setSessionCookie(res, token)

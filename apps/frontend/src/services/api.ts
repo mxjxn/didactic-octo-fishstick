@@ -32,12 +32,26 @@ export const authClient = {
     return response.data.user
   },
 
-  // Identity bridge — THE sign-in path. Embedded: the miniapp handshake keys
-  // the account by the client's FID. Plain browser: the dev/test gate posts
-  // an FID here until consumer Hypersnap clients ship.
+  // Identity bridge — THE sign-in path, Hypersnap-only.
+  // Embedded (Quick Auth): the client's signIn action returns a custody-signed
+  // SIWF message + signature; the backend verifies the signature against the
+  // fid's on-chain custody/auth addresses. Plain browser: the dev/test gate
+  // posts an FID here (dev trust) until consumer Hypersnap clients are the norm.
+  async quickAuth(message: string, signature: string): Promise<MeUser> {
+    const response = await axios.post(`${API_BASE_URL}/auth/miniapp`, { message, signature })
+    return response.data.user
+  },
+
+  // Dev/test identity (raw FID — dev trust only, plain-browser playtesting)
   async miniapp(fid: number, username?: string): Promise<MeUser> {
     const response = await axios.post(`${API_BASE_URL}/auth/miniapp`, { fid, username })
     return response.data.user
+  },
+
+  // Server-issued sign-in nonce (Quick Auth): single-use, 10-minute TTL
+  async nonce(): Promise<string> {
+    const response = await axios.get(`${API_BASE_URL}/auth/nonce`)
+    return response.data.nonce
   },
 
   async logout(): Promise<void> {

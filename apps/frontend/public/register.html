@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<!-- Embed card so this page can be cast-linked and launched inside a
+     Hypersnap client (Quilcast) — where registration is one click. -->
+<meta name="fc:miniapp" content='{&quot;version&quot;: &quot;vNext&quot;, &quot;imageUrl&quot;: &quot;https://netsiege.mxjxn.com/og-image.png&quot;, &quot;button&quot;: {&quot;title&quot;: &quot;Register NetSiege&quot;, &quot;action&quot;: {&quot;type&quot;: &quot;launch_miniapp&quot;, &quot;name&quot;: &quot;NetSiege Registration&quot;, &quot;url&quot;: &quot;https://netsiege.mxjxn.com/register.html&quot;, &quot;splashBackgroundColor&quot;: &quot;#0b1220&quot;}}}' />
+<title>NetSiege — miniapp registration</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 60px;
+    background: #0b1220; color: #f0f2f5;
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    max-width: 640px; margin-inline: auto;
+  }
+  h1 { font-size: 1.5rem; letter-spacing: 0.04em; margin: 0 0 4px; }
+  .sub { color: #9a9a9a; font-size: 0.92rem; margin: 0 0 28px; }
+  section {
+    border: 1px solid #223047; border-radius: 12px;
+    padding: 20px; margin-bottom: 20px; background: #101a2c;
+  }
+  h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #9a9a9a; margin: 0 0 12px; }
+  label { display: block; font-size: 0.85rem; color: #9a9a9a; margin: 12px 0 4px; }
+  input {
+    width: 100%; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #223047; background: #0b1220; color: #f0f2f5;
+    font-size: 0.95rem;
+  }
+  button {
+    margin-top: 16px; padding: 12px 22px; border: none; border-radius: 10px;
+    background: #6fcf6f; color: #0b1220; font-weight: 600; font-size: 0.95rem;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.ghost { background: transparent; color: #6fcf6f; border: 1px solid #6fcf6f; }
+  .ok { color: #6fcf6f; font-size: 0.9rem; margin: 10px 0 0; }
+  .warn { color: #f5c26b; font-size: 0.9rem; margin: 10px 0 0; }
+  .err { color: #f87171; font-size: 0.9rem; margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; }
+  code {
+    background: #0b1220; border: 1px solid #223047; border-radius: 6px;
+    padding: 2px 7px; font-size: 0.85em; word-break: break-all;
+  }
+  .secret {
+    display: block; margin: 6px 0 0; padding: 10px 12px;
+    background: #0b1220; border: 1px solid #223047; border-radius: 8px;
+    font-family: ui-monospace, monospace; font-size: 0.82rem; word-break: break-all;
+    user-select: all;
+  }
+  ol { margin: 10px 0 0; padding-left: 22px; }
+  li { margin: 8px 0; font-size: 0.92rem; }
+  .note { color: #9a9a9a; font-size: 0.85rem; margin-top: 14px; }
+  .copy { float: right; font-size: 0.8rem; padding: 4px 12px; margin-top: 0; }
+  a { color: #6fcf6f; }
+  .id-badge {
+    padding: 12px 14px; border: 1px solid #223047; border-radius: 10px;
+    background: #0b1220;
+  }
+  .id-badge .who { font-weight: 600; }
+  .id-badge .fid { color: #9a9a9a; font-size: 0.85rem; }
+  #fallback-fid { display: none; }
+  body.standalone #fallback-fid { display: block; }
+</style>
+</head>
+<body>
+<h1>NETSIEGE — miniapp registration</h1>
+<p class="sub">One-time. Registers NetSiege on the Hypersnap node with an <code>app.create</code> operation signed by your account's custody key — that's what wires up turn notifications.</p>
+
+<section id="sec-wallet">
+  <h2>1 · Identity</h2>
+  <div id="id-embedded" hidden>
+    <div class="id-badge">
+      <div class="who" id="who-name">…</div>
+      <div class="fid" id="who-fid">…</div>
+    </div>
+    <p id="custody-status" class="note">Checking custody key…</p>
+  </div>
+  <div id="fallback-fid">
+    <label for="fid">FID (the account that will own the app)</label>
+    <input id="fid" inputmode="numeric" value="874249" />
+    <button id="btn-connect">Connect wallet</button>
+    <p id="wallet-status" class="err">Not connected.</p>
+    <p id="custody-status-web"></p>
+    <p class="note">Plain-browser mode. Inside a Hypersnap client this page already knows who you are — launch it there instead.</p>
+  </div>
+</section>
+
+<section id="sec-app">
+  <h2>2 · App record</h2>
+  <label for="name">Name</label>
+  <input id="name" value="NetSiege" maxlength="128" />
+  <label for="url">App URL</label>
+  <input id="url" value="https://netsiege.mxjxn.com" />
+  <label for="desc">Description</label>
+  <input id="desc" value="A game of conquest on Hypersnap — take territory, hold the net." />
+  <p class="note">The URL is informational (the node never POSTs to it) but must be the canonical origin — notification <code>target_url</code>s must match its domain.</p>
+</section>
+
+<section id="sec-register">
+  <h2>3 · Register</h2>
+  <button id="btn-register" disabled>Sign with your wallet &amp; register</button>
+  <p id="reg-status"></p>
+  <div id="result" hidden>
+    <h2 style="margin-top:20px">4 · Result — save these</h2>
+    <label>app_id</label>
+    <span class="secret" id="out-appid"></span>
+    <button class="ghost copy" id="copy-appid">Copy</button>
+    <label style="margin-top:18px">send secret (x-api-key)</label>
+    <span class="secret" id="out-secret"></span>
+    <button class="ghost copy" id="copy-secret">Copy</button>
+    <p class="note">The send secret never goes in a client bundle or the repo — backend .env only. If it leaks, rotate with <code>app.rotate_secret</code>.</p>
+    <h2 style="margin-top:20px">Then tell Hermes</h2>
+    <ol>
+      <li>Send the <strong>app_id</strong> and <strong>send secret</strong> to Hermes (chat is fine — it writes them to <code>apps/backend/.env</code> as <code>HYPERSNAP_APP_ID</code> / <code>HYPERSNAP_SEND_SECRET</code> and restarts the service).</li>
+      <li>Hermes adds <code>webhookUrl</code> (the node's token webhook) to <code>/.well-known/farcaster.json</code> so clients can register notification tokens for you.</li>
+      <li>After that: add NetSiege in a Hypersnap client (Quilcast), tick notifications, and pushes flow on turn handoffs.</li>
+    </ol>
+  </div>
+</section>
+
+<p class="note">Spec: <a href="https://hypersnap.org/docs/reference/miniapps/registering" target="_blank" rel="noopener">registering a mini app</a> · signature contract: <a href="https://hypersnap.org/docs/guides/sign-eip712" target="_blank" rel="noopener">sign an EIP-712 request</a>. This page relays through the NetSiege backend; the only key involved is the one in your wallet.</p>
+
+<script type="module">
+const $ = (id) => document.getElementById(id)
+let account = null
+let fid = null
+let provider = null // EIP-1193: the client's wallet when embedded, window.ethereum otherwise
+
+// ---------- identity ----------
+
+async function checkCustody(addr) {
+  const st = $('id-embedded').hidden ? $('custody-status-web') : $('custody-status')
+  try {
+    const res = await fetch('/api/hypersnap/user?fid=' + fid)
+    if (!res.ok) throw new Error(await res.text())
+    const { user } = await res.json()
+    const expected = (user.custody_address || '').toLowerCase()
+    if (expected === addr.toLowerCase()) {
+      st.className = 'ok'
+      st.textContent = `✓ wallet is the custody key of @${user.username || fid}`
+      return true
+    }
+    st.className = 'warn'
+    st.textContent = `⚠ this wallet is not the custody key of fid ${fid} (expected ${expected}). The node will reject the signature — use the account that owns the app.`
+    return false
+  } catch (e) {
+    st.className = 'err'
+    st.textContent = 'Custody check failed: ' + (e.message || e)
+    return false
+  }
+}
+
+// Embedded: identity + custody wallet arrive from the client — nothing to
+// type. The only remaining click is the wallet's signature consent.
+async function initEmbedded() {
+  let sdk
+  try {
+    const mod = await import('https://esm.sh/@farcaster/miniapp-sdk@0.3.0')
+    sdk = mod.sdk
+    if (!sdk) throw new Error('no sdk export')
+  } catch (e) {
+    console.warn('miniapp-sdk unavailable, using browser fallback:', e)
+    return false
+  }
+  try {
+    if (typeof sdk.isInMiniApp === 'function') {
+      if (!(await sdk.isInMiniApp())) return false
+    } else if (window.parent === window) {
+      return false
+    }
+    await sdk.actions.ready()
+    const ctx = await sdk.context
+    const user = ctx && ctx.user
+    if (!user || !user.fid) return false
+
+    fid = user.fid
+    $('id-embedded').hidden = false
+    $('who-name').textContent = '@' + (user.username || 'fid ' + fid)
+    $('who-fid').textContent = 'fid ' + fid
+
+    // The client's wallet — for a Quilcast account this is the custody key.
+    provider = (sdk.wallet && sdk.wallet.ethProvider) || null
+    if (provider) {
+      const accounts = await provider.request({ method: 'eth_requestAccounts' })
+      account = accounts[0]
+      const ok = await checkCustody(account)
+      $('btn-register').disabled = !ok
+    } else {
+      $('custody-status').className = 'warn'
+      $('custody-status').textContent = 'Client exposed no wallet — registration needs a custody signature; open this in Quilcast.'
+    }
+    return true
+  } catch (e) {
+    console.warn('embedded init failed, falling back:', e)
+    return false
+  }
+}
+
+// ---------- registration ----------
+
+async function register() {
+  const name = $('name').value.trim()
+  const appUrl = $('url').value.trim()
+  const description = $('desc').value.trim()
+  if (!name || !appUrl) { $('reg-status').className = 'err'; $('reg-status').textContent = 'Name and app URL are required.'; return }
+  if (!provider || !account) { $('reg-status').className = 'err'; $('reg-status').textContent = 'No wallet available.'; return }
+
+  // Serialize the body ONCE — the same bytes go into the keccak hash
+  // (via the backend) and onto the wire (via the relay). Serialization
+  // drift is the classic way this signature breaks; here it can't.
+  const body = JSON.stringify({ name, app_url: appUrl, description })
+  const op = 'app.create'
+  const signedAt = Math.floor(Date.now() / 1000)
+  const nonce = '0x' + Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('')
+
+  $('reg-status').className = 'note'
+  $('reg-status').textContent = 'Hashing body…'
+  let requestHash
+  try {
+    const res = await fetch('/api/hypersnap/hash', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+    requestHash = (await res.json()).requestHash
+  } catch (e) {
+    $('reg-status').className = 'err'
+    $('reg-status').textContent = 'Hash failed: ' + (e.message || e)
+    return
+  }
+
+  const typedData = {
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+      ],
+      HypersnapSignedOp: [
+        { name: 'op', type: 'string' },
+        { name: 'fid', type: 'uint64' },
+        { name: 'signedAt', type: 'uint256' },
+        { name: 'nonce', type: 'bytes32' },
+        { name: 'requestHash', type: 'bytes32' },
+      ],
+    },
+    primaryType: 'HypersnapSignedOp',
+    domain: { name: 'Hypersnap', version: '1', chainId: 10 },
+    message: { op, fid, signedAt, nonce, requestHash },
+  }
+
+  $('reg-status').textContent = 'Waiting for your signature…'
+  let signature
+  try {
+    signature = await provider.request({
+      method: 'eth_signTypedData_v4',
+      params: [account, JSON.stringify(typedData)],
+    })
+  } catch (e) {
+    $('reg-status').className = 'err'
+    $('reg-status').textContent = 'Signature rejected: ' + (e.message || e)
+    return
+  }
+
+  $('reg-status').textContent = 'Registering with the node…'
+  try {
+    const res = await fetch('/api/hypersnap/relay', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fid, op, signedAt: String(signedAt), nonce, signature, body }),
+    })
+    const text = await res.text()
+    if (!res.ok) throw new Error(res.status + ' — ' + text)
+    const data = JSON.parse(text)
+    const app = data.app
+    if (!app || !app.app_id) throw new Error('Unexpected response: ' + text)
+    $('reg-status').className = 'ok'
+    $('reg-status').textContent = '✓ Registered.'
+    $('out-appid').textContent = app.app_id
+    const secret = app.send_secrets && app.send_secrets[app.send_secrets.length - 1]
+    $('out-secret').textContent = secret ? secret.value : '(no secret in response — check app.read)'
+    $('result').hidden = false
+  } catch (e) {
+    $('reg-status').className = 'err'
+    $('reg-status').textContent = 'Registration failed: ' + (e.message || e)
+  }
+}
+
+$('btn-register').onclick = () => { register() }
+$('copy-appid').onclick = () => navigator.clipboard.writeText($('out-appid').textContent)
+$('copy-secret').onclick = () => navigator.clipboard.writeText($('out-secret').textContent)
+
+// ---------- boot ----------
+
+const embedded = await initEmbedded()
+if (!embedded) {
+  document.body.classList.add('standalone')
+  fid = Number($('fid').value)
+  provider = window.ethereum || null
+  $('btn-register').disabled = true
+
+  $('btn-connect').onclick = async () => {
+    if (!provider) { $('wallet-status').textContent = 'No wallet found — install MetaMask/Rabby and unlock it.'; return }
+    try {
+      const accounts = await provider.request({ method: 'eth_requestAccounts' })
+      account = accounts[0]
+      $('wallet-status').className = 'ok'
+      $('wallet-status').textContent = 'Connected: ' + account
+      const ok = await checkCustody(account)
+      $('btn-register').disabled = !ok
+    } catch (e) {
+      $('wallet-status').className = 'err'
+      $('wallet-status').textContent = 'Connection rejected: ' + (e.message || e)
+    }
+  }
+
+  $('fid').onchange = async () => {
+    fid = Number($('fid').value)
+    if (account) {
+      const ok = await checkCustody(account)
+      $('btn-register').disabled = !ok
+    }
+  }
+}
+</script>
+</body>
+</html>

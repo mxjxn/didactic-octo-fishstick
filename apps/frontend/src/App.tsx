@@ -22,6 +22,17 @@ interface FarcasterContext {
   }
 }
 
+// The slice of @farcaster/miniapp-sdk we use. Quick Auth sign-in returns a
+// custody-signed SIWF message + signature; the backend verifies it against
+// the fid's on-chain custody/auth addresses before issuing a session.
+type MiniappSdk = {
+  actions: {
+    ready: () => Promise<void>
+    signIn: (options: { nonce: string }) => Promise<{ message: string; signature: string }>
+  }
+  context: Promise<unknown>
+}
+
 type AppView = 'landing' | 'waiting' | 'playing' | 'invite'
 
 // Territories reachable from `fromId` through an unbroken chain of the given
@@ -131,11 +142,35 @@ function App() {
   }
 
   // Identity bootstrap. Hypersnap-only:
-  //  - Embedded (Hypersnap/Farcaster miniapp): the account is keyed to the
-  //    embedded identity via /api/auth/miniapp, which attaches a session cookie.
+  //  - Embedded (Hypersnap/Farcaster miniapp): Quick Auth — the client's
+  //    wallet signs a SIWF message, the backend verifies the signature against
+  //    the fid's on-chain custody before keying the account. A raw client-sent
+  //    FID is never trusted.
   //  - Standalone web: session cookie, or the signed-out Gate (dev/test FID
   //    entry) until consumer Hypersnap clients ship. No guests, ever —
   //    nobody writes down characters to play.
+  const sdkRef = useRef<MiniappSdk | null>(null)
+  const [clientSignIn, setClientSignIn] = useState<null | (() => void)>(null)
+
+  const attemptClientSignIn = async (): Promise<boolean> => {
+    const sdk = sdkRef.current
+    if (!sdk) return false
+    try {
+      const nonce = await authClient.nonce()
+      const result = await sdk.actions.signIn({ nonce })
+      const user = await authClient.quickAuth(result.message, result.signature)
+      setMe(user)
+      setClientSignIn(null)
+      return true
+    } catch (err) {
+      // User declined the sign-in sheet (fine — Gate offers a retry), or the
+      // backend rejected the signature (surface it, never stay silent).
+      const detail = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+      if (detail) showToast(`Sign-in failed: ${detail}`)
+      return false
+    }
+  }
+
   useEffect(() => {
     const load = async () => {
       const inMiniapp = window.parent !== window && typeof window.parent.postMessage === 'function'
@@ -143,29 +178,30 @@ function App() {
       if (inMiniapp) {
         try {
           const mod = await import('@farcaster/miniapp-sdk')
-          const sdkModule = (mod as { sdk: { actions: { ready: () => Promise<void> }; context: Promise<unknown> } }).sdk
+          const sdkModule = (mod as { sdk: MiniappSdk }).sdk
           if (!sdkModule) throw new Error('SDK module has no sdk export')
+          sdkRef.current = sdkModule
           await sdkModule.actions.ready()
           setIsReady(true)
 
+          let fid: number | undefined
           try {
             const ctx = (await sdkModule.context) as FarcasterContext
-            const fid = ctx.user?.fid
-            if (fid && fid > 0) {
-              const user = await authClient.miniapp(fid, ctx.user?.username)
-              setMe(user)
-            } else {
-              // Embedded but not signed into the client — same gate as web
-              const user = await authClient.getMe().catch(() => null)
-              if (user) setMe(user)
-            }
+            fid = ctx.user?.fid
           } catch {
-            try {
-              const user = await authClient.getMe()
-              setMe(user)
-            } catch {
-              // stay signed out — the Gate shows
-            }
+            // context unavailable — fall through to the cookie path
+          }
+
+          if (fid && fid > 0) {
+            // Quick Auth — verified sign-in (one prompt per load; a decline
+            // leaves the Gate with a retry button)
+            const ok = await attemptClientSignIn()
+            if (!ok) setClientSignIn(() => () => { void attemptClientSignIn() })
+          } else {
+            // Embedded but not signed into the client — same gate as web
+            const user = await authClient.getMe().catch(() => null)
+            if (user) setMe(user)
+            else setClientSignIn(() => () => { void attemptClientSignIn() })
           }
         } catch (error) {
           console.error('SDK load failed:', error)
@@ -573,9 +609,11 @@ function App() {
     return <div className="loading">Loading...</div>
   }
 
-  // Signed out — the Hypersnap gate (dev/test FID entry until HS clients ship)
+  // Signed out — the Hypersnap gate. Embedded: primary button is the client's
+  // Quick Auth sign-in (wallet-verified); the dev FID form stays for plain
+  // browsers and the no-context edge case.
   if (view === 'landing' && !me) {
-    return <Gate onSignedIn={setMe} />
+    return <Gate onSignedIn={setMe} onClientSignIn={clientSignIn ?? undefined} />
   }
 
   // Landing page (me present ⇒ session is live)
