@@ -40,6 +40,7 @@ export type StripMode =
       onStay: () => void
     }
   | { kind: 'fortify'; done: boolean }
+  | { kind: 'fortify-source'; fromName: string; fromArmies: number }
 
 const CommandStrip = ({ mode }: { mode: StripMode }) => {
   if (mode.kind === 'hidden') return null
@@ -184,6 +185,16 @@ const CommandStrip = ({ mode }: { mode: StripMode }) => {
               <div className="strip-line dim">
                 {mode.done ? '✓ armies moved — end your turn' : 'tap a territory, then a connected one'}
               </div>
+            </>
+          )}
+
+          {mode.kind === 'fortify-source' && (
+            <>
+              <div className="strip-line">
+                <span className="strip-name">{mode.fromName}</span>
+                <span className="strip-text">· {mode.fromArmies} armies</span>
+              </div>
+              <div className="strip-line aim blue">tap a connected territory to move armies</div>
             </>
           )}
         </motion.div>

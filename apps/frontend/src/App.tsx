@@ -297,6 +297,8 @@ function App() {
       if (!selectedTerritory) {
         if (territory.ownerId === currentPlayer.id && territory.armies > 1) {
           setSelectedTerritory(territoryId)
+        } else if (territory.ownerId === currentPlayer.id) {
+          showToast('2+ armies needed to attack from here')
         }
         return
       }
@@ -314,7 +316,12 @@ function App() {
       if (territory.ownerId === currentPlayer.id) {
         // Switch the attacker selection to this territory (fortifying is a
         // fortify-phase action — never offer it here)
-        setSelectedTerritory(territory.armies > 1 ? territoryId : null)
+        if (territory.armies > 1) {
+          setSelectedTerritory(territoryId)
+        } else {
+          setSelectedTerritory(null)
+          showToast('2+ armies needed to attack from here')
+        }
         setAttackTarget(null)
       } else if (fromTerritory.neighbors.includes(territoryId)) {
         // Adjacent enemy: STAGE the attack in the command strip. Nothing
@@ -336,12 +343,21 @@ function App() {
         else if (territory.ownerId === currentPlayer.id) showToast('Already fortified this turn — end your turn')
         return
       }
-      if (territory.ownerId !== currentPlayer.id || territory.armies <= 1) {
+      // Enemy taps are just ignored
+      if (territory.ownerId !== currentPlayer.id) {
         if (territoryId === selectedTerritory) setSelectedTerritory(null)
         return
       }
       if (!selectedTerritory) {
-        setSelectedTerritory(territoryId)
+        // SOURCE rule: 2+ armies (can't move the last army away). Any OWN
+        // territory is a valid DESTINATION — 1-army frontiers are often
+        // exactly where you want to fortify INTO, so they must not be
+        // rejected here (that silently killed the whole early-game flow).
+        if (territory.armies > 1) {
+          setSelectedTerritory(territoryId)
+        } else {
+          showToast('2+ armies needed to move from here')
+        }
         return
       }
       if (territoryId === selectedTerritory) {
@@ -762,7 +778,16 @@ function App() {
           }
         }
       } else if (gameState.phase === 'fortify') {
-        stripMode = { kind: 'fortify', done: !!gameState.hasFortified }
+        if (gameState.hasFortified) {
+          stripMode = { kind: 'fortify', done: true }
+        } else if (selectedTerritory) {
+          const from = gameState.territories.find(t => t.id === selectedTerritory)
+          stripMode = from
+            ? { kind: 'fortify-source', fromName: from.name, fromArmies: from.armies }
+            : { kind: 'fortify', done: false }
+        } else {
+          stripMode = { kind: 'fortify', done: false }
+        }
       }
     }
 
