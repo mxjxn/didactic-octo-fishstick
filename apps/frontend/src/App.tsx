@@ -312,9 +312,10 @@ function App() {
           setSelectedTerritory(territory.armies > 1 ? territoryId : null)
         } else if (fromTerritory.neighbors.includes(territoryId)) {
           // Enemy adjacent territory: open the attack confirmation — the
-          // attack itself only fires from the dialog's Attack button
+          // attack itself only fires from the dialog's Attack button.
+          // The attacker STAYS selected, so repeat attacks are one tap on
+          // the next enemy instead of origin + destination again.
           setAttackModal({ open: true, fromId: fromTerritory.id, toId: territoryId })
-          setSelectedTerritory(null)
         } else {
           showToast('Not adjacent — pick a connected territory')
         }
@@ -360,6 +361,19 @@ function App() {
     }
   }
 
+  // Keep `id` selected only while it can still attack (mine, >1 army, attack
+  // phase) — otherwise deselect. Called after every action that changes the
+  // board so the attacker selection survives repeat attacks.
+  const refreshSelection = (state: GameState, id: string | null) => {
+    if (!id || state.status !== 'active' || state.phase !== 'attack') {
+      setSelectedTerritory(null)
+      return
+    }
+    const myId = state.players.find(p => p.userId === me?.id)?.id
+    const t = state.territories.find(x => x.id === id)
+    setSelectedTerritory(t && myId && t.ownerId === myId && t.armies > 1 ? id : null)
+  }
+
   const handleAttackConfirm = async () => {
     if (!gameState || !attackModal.open) return
     const { fromId, toId } = attackModal
@@ -385,6 +399,9 @@ function App() {
           })
         }
       }
+      // Attacker stays selected while it can still attack — next attack
+      // is one tap on an enemy, not origin + destination again
+      refreshSelection(updated, fromId)
       fetchFeed(gameState.id)
     } catch (err) {
       console.error('Attack failed:', err)
@@ -442,9 +459,12 @@ function App() {
 
   const handleOccupyConfirm = async () => {
     if (!gameState || !occupyMove) return
+    const fromId = occupyMove.fromId
     try {
       const updated = await apiClient.occupy(gameState.id, occupyMove.fromId, occupyMove.toId, occupyMove.count)
       setGameState(updated)
+      // Keep the (now thinner) attacker selected if it can still attack
+      refreshSelection(updated, fromId)
       fetchFeed(gameState.id)
     } catch (err) {
       console.error('Occupation failed:', err)
@@ -453,7 +473,11 @@ function App() {
     setOccupyMove(null)
   }
 
-  const handleOccupyStay = () => setOccupyMove(null)
+  const handleOccupyStay = () => {
+    const fromId = occupyMove?.fromId ?? null
+    setOccupyMove(null)
+    if (gameState && fromId) refreshSelection(gameState, fromId)
+  }
 
   const handleAdvancePhase = async () => {
     if (!gameState) return
@@ -720,15 +744,22 @@ function App() {
           </button>
         </div>
 
-        {lastBattle && (
-          <div className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}>
-            <span className="battle-dice">
-              ⚔️ [{lastBattle.attackerDice.join(',')}] vs [{lastBattle.defenderDice.join(',')}]
-            </span>
-            <span className="battle-losses">
-              −{lastBattle.attackerLosses} / −{lastBattle.defenderLosses}
-            </span>
-            <span className="battle-result">{lastBattle.conquered ? 'CONQUERED' : 'repelled'}</span>
+        {/* Fixed-height slot for the battle banner: it auto-hides after 5s,
+            and without reserved space that disappearance used to shift the
+            action bar up mid-interaction (mis-taps landing on End Attack) */}
+        {(isYourTurn || lastBattle) && gameState.status === 'active' && (
+          <div className="battle-slot">
+            {lastBattle && (
+              <div className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}>
+                <span className="battle-dice">
+                  ⚔️ [{lastBattle.attackerDice.join(',')}] vs [{lastBattle.defenderDice.join(',')}]
+                </span>
+                <span className="battle-losses">
+                  −{lastBattle.attackerLosses} / −{lastBattle.defenderLosses}
+                </span>
+                <span className="battle-result">{lastBattle.conquered ? 'CONQUERED' : 'repelled'}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -768,15 +799,16 @@ function App() {
                 {occupyMove && (
                   <div className="occupy-row">
                     <span className="occupy-label">Into {occupyMove.toName}:</span>
-                    <button
-                      className="dice-btn"
-                      onClick={() => setOccupyMove({ ...occupyMove, count: Math.max(1, occupyMove.count - 1) })}
-                    >−</button>
+                    <input
+                      type="range"
+                      min={1}
+                      max={occupyMove.max}
+                      value={occupyMove.count}
+                      onChange={(e) => setOccupyMove({ ...occupyMove, count: parseInt(e.target.value) })}
+                      className="occupy-slider"
+                      aria-label="Armies to move into conquered territory"
+                    />
                     <span className="occupy-count">{occupyMove.count}</span>
-                    <button
-                      className="dice-btn"
-                      onClick={() => setOccupyMove({ ...occupyMove, count: Math.min(occupyMove.max, occupyMove.count + 1) })}
-                    >+</button>
                     <button className="occupy-go" onClick={handleOccupyConfirm}>Move</button>
                     <button className="occupy-stay" onClick={handleOccupyStay}>Stay</button>
                   </div>

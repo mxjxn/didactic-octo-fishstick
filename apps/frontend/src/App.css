@@ -1200,3 +1200,69 @@ h1 {
   user-select: all;
 }
 .recovery-hint { margin: 0 0 16px; font-size: 0.78rem; color: #9a9a9a; }
+
+/* ===== Attack-phase layout stability (mis-tap fixes) ===== */
+
+/* Reserved space for the dice-result banner — it auto-hides after 5s; without
+   this the action bar jumped up mid-tap and End Attack ate the press */
+.battle-slot {
+  min-height: 2.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0.4rem 0 0.1rem;
+}
+.battle-slot .battle-banner {
+  margin-bottom: 0;
+}
+
+/* Occupy (post-conquest) row: slider instead of −/+ steppers.
+   Takes its own full-width line so its height never shifts other buttons. */
+.occupy-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  flex-basis: 100%;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(21, 94, 54, 0.25);
+  border: 1px solid rgba(105, 220, 148, 0.35);
+  touch-action: manipulation;
+}
+.occupy-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.occupy-slider {
+  flex: 1;
+  min-width: 110px;
+  accent-color: #69dc94;
+  height: 28px;
+}
+.occupy-count {
+  font-size: 1.15rem;
+  font-weight: 700;
+  min-width: 2ch;
+  text-align: center;
+  color: #69dc94;
+}
+.occupy-go, .occupy-stay {
+  padding: 0.5rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  border-radius: 8px;
+  border: 1px solid #333;
+  background: #1a1a2e;
+  color: #fff;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.occupy-go { background: #1f6f43; border-color: #2e9e5d; }
+
+/* Kill the 300ms double-tap-zoom delay on action buttons — direct mis-tap
+   contributor on mobile */
+.actions button, .secondary-actions button {
+  touch-action: manipulation;
+}

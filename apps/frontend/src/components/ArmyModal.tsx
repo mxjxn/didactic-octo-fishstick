@@ -12,6 +12,16 @@ interface ArmyModalProps {
 
 const ArmyModal = ({ isOpen, maxArmies, fromName, toName, onConfirm, onCancel }: ArmyModalProps) => {
   const [armies, setArmies] = useState(1)
+  // Reset to max whenever the modal (re)opens for a new move — moving most
+  // armies forward is the common case; the slider adjusts from there.
+  const [wasOpen, setWasOpen] = useState(false)
+  if (isOpen && !wasOpen) {
+    setWasOpen(true)
+    setArmies(Math.max(1, maxArmies))
+  }
+  if (!isOpen && wasOpen) {
+    setWasOpen(false)
+  }
 
   if (!isOpen) return null
 
@@ -19,7 +29,6 @@ const ArmyModal = ({ isOpen, maxArmies, fromName, toName, onConfirm, onCancel }:
     e.preventDefault()
     if (armies > 0 && armies <= maxArmies) {
       onConfirm(armies)
-      setArmies(1)
     }
   }
 
@@ -35,20 +44,21 @@ const ArmyModal = ({ isOpen, maxArmies, fromName, toName, onConfirm, onCancel }:
           </div>
         )}
         <form onSubmit={handleSubmit}>
-          <label>
-            Number of armies to move (max {maxArmies}):
+          <div className="army-slider-row">
             <input
-              type="number"
+              type="range"
               min={1}
-              max={maxArmies}
+              max={Math.max(1, maxArmies)}
               value={armies}
               onChange={(e) => setArmies(parseInt(e.target.value) || 1)}
-              autoFocus
+              className="army-slider"
+              aria-label="Armies to move"
             />
-          </label>
+            <span className="army-slider-count">{armies}</span>
+          </div>
           <div className="modal-actions">
             <button type="submit" disabled={armies < 1 || armies > maxArmies}>
-              Confirm
+              Move
             </button>
             <button type="button" onClick={onCancel}>
               Cancel

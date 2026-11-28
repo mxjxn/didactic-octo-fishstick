@@ -57,3 +57,25 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Slider-based army chooser (replaces the number input — no mobile keyboard) */
+.army-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0 0.25rem;
+}
+.army-slider {
+  flex: 1;
+  min-width: 140px;
+  accent-color: #646cff;
+  height: 28px;
+  touch-action: pan-y;
+}
+.army-slider-count {
+  font-size: 1.3rem;
+  font-weight: 700;
+  min-width: 2ch;
+  text-align: center;
+  color: #fbbf24;
+}
