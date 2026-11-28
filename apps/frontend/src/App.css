@@ -1266,3 +1266,149 @@ h1 {
 .actions button, .secondary-actions button {
   touch-action: manipulation;
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   Outcome-visibility motion (Nov 28)
+   Rule: animation is decoration on state, NEVER a gate on state.
+   - numbers/fills update instantly; these effects layer on top
+   - every animation is replace-not-queue (key remounts) so rapid
+     attacks retarget instead of waiting in line
+   - overlays are pointer-transparent; inputs never wait on them
+   - durations are capped (~650ms) and everything collapses under
+     prefers-reduced-motion
+   ══════════════════════════════════════════════════════════════════ */
+
+/* Territory fill morphs on conquest (fill set via style, not attribute,
+   so this transition actually fires) */
+.map-renderer .territory-node circle {
+  transition: fill 350ms ease, opacity 300ms ease;
+}
+
+/* Army-count pop — green gain, red loss; applies to the <text> node */
+.map-renderer text.army-flash-gain,
+.map-renderer text.army-flash-loss {
+  animation: army-pop 600ms cubic-bezier(.2, 1.4, .4, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.map-renderer text.army-flash-gain { fill: #4ade80; }
+.map-renderer text.army-flash-loss { fill: #f87171; }
+@keyframes army-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.6); }
+  100% { transform: scale(1); }
+}
+
+/* Conquest pulse — the whole circle swells once as the color flips */
+.map-renderer .conquer-pulse {
+  animation: conquer-ring 700ms ease-out;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes conquer-ring {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.3); }
+  100% { transform: scale(1); }
+}
+
+/* Breathing halo on the persistent selection (the attacker) */
+.map-renderer .selected-pulse {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.6; }
+}
+
+/* Attack/move streak + destination impact ring */
+.arc-overlay { pointer-events: none; }
+.arc-line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-dasharray: 100;
+  stroke-linecap: round;
+  animation: arc-draw 650ms ease-out forwards;
+}
+@keyframes arc-draw {
+  0% { stroke-dashoffset: 100; opacity: 0; }
+  8% { opacity: 1; }
+  45% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+.impact-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: impact 650ms ease-out forwards;
+}
+@keyframes impact {
+  0% { transform: scale(0.3); opacity: 0; }
+  40% { transform: scale(1.1); opacity: 0.85; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+/* Battle banner dice — staggered tumble-in (backwards fill keeps each die
+   hidden until its delay, so they appear one by one) */
+.battle-banner .die {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  margin: 0 1px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fff;
+  background: #1e293b;
+  animation: die-pop 300ms cubic-bezier(.2, 1.4, .4, 1) backwards;
+}
+.battle-banner .die.atk { border: 1px solid #60a5fa; }
+.battle-banner .die.def { border: 1px solid #f87171; }
+.battle-banner .die-vs {
+  font-size: 0.62rem;
+  margin: 0 0.3rem;
+  color: #94a3b8;
+}
+@keyframes die-pop {
+  from { transform: rotate(200deg) scale(0.3); opacity: 0; }
+  to { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+.battle-banner .battle-losses { animation: result-punch 350ms cubic-bezier(.2, 1.4, .4, 1) 150ms backwards; }
+.battle-banner .battle-result { animation: result-punch 350ms cubic-bezier(.2, 1.4, .4, 1) 220ms backwards; }
+@keyframes result-punch {
+  from { transform: scale(1.35); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* Turn handoff — the flag pulses once when it becomes your move */
+.your-turn-flag.flash {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border-radius: 0.5rem;
+  animation: turn-flash 1.5s ease-out;
+}
+@keyframes turn-flash {
+  0%, 55% { background: rgba(96, 165, 250, 0.4); transform: scale(1.08); }
+  100% { background: transparent; transform: scale(1); }
+}
+
+/* Reduced motion: everything above collapses to instant (the state itself
+   still updates — only the decoration is skipped) */
+@media (prefers-reduced-motion: reduce) {
+  .battle-banner .die,
+  .battle-banner .battle-losses,
+  .battle-banner .battle-result,
+  .arc-line,
+  .impact-ring,
+  .map-renderer text.army-flash-gain,
+  .map-renderer text.army-flash-loss,
+  .map-renderer .conquer-pulse,
+  .map-renderer .selected-pulse,
+  .your-turn-flag.flash {
+    animation: none !important;
+  }
+  .map-renderer .territory-node circle { transition: none !important; }
+  .arc-overlay { display: none !important; }
+  .map-renderer text.army-flash-gain { fill: #4ade80; }
+  .map-renderer text.army-flash-loss { fill: #f87171; }
+}

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { Player, GameState } from '../types'
 
 interface PlayerInfoProps {
@@ -19,6 +20,24 @@ function formatRemaining(expiresAt: string | null | undefined): string | null {
 }
 
 const PlayerInfo = ({ player, gameState, isYourTurn, turnExpiresAt, yourPlayerId }: PlayerInfoProps) => {
+  // Turn-handoff flash: when the poll flips it to your move, pulse the flag
+  // once so an async player notices it's on them.
+  const [justGotTurn, setJustGotTurn] = useState(false)
+  const prevYourTurn = useRef(false)
+  useEffect(() => {
+    if (isYourTurn && !prevYourTurn.current) {
+      setJustGotTurn(true)
+      prevYourTurn.current = true
+      // No cleanup on purpose: clearing the timer on a fast turn flip
+      // (server-side instant bots) would cancel the flash reset and
+      // stick the class on forever. The timer fires exactly once.
+      const t = setTimeout(() => setJustGotTurn(false), 1600)
+      void t
+    } else {
+      prevYourTurn.current = isYourTurn
+    }
+  }, [isYourTurn])
+
   if (!player) return null
 
   const remaining = formatRemaining(turnExpiresAt)
@@ -33,7 +52,7 @@ const PlayerInfo = ({ player, gameState, isYourTurn, turnExpiresAt, yourPlayerId
           {activePlayer && (
             <>Turn: <strong>{yourPlayerId === activePlayer.id ? 'You' : activePlayer.username}</strong></>
           )}
-          {isYourTurn && <span className="your-turn-flag">· your move</span>}
+          {isYourTurn && <span className={`your-turn-flag ${justGotTurn ? 'flash' : ''}`}>· your move</span>}
         </span>
         {remaining && gameState.status === 'active' && (
           <span className={`turn-timer ${remaining === 'expired' ? 'expired' : ''}`}>

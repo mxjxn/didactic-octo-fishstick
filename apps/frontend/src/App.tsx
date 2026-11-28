@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
+import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import './App.css'
-import MapRenderer from './components/MapRenderer'
+import MapRenderer, { AttackArc } from './components/MapRenderer'
 import PlayerInfo from './components/PlayerInfo'
 import ActivityFeed from './components/ActivityFeed'
 import Lobby from './components/Lobby'
@@ -71,6 +72,13 @@ function App() {
   const [placementArmies, setPlacementArmies] = useState(1)
   const [attackDice, setAttackDice] = useState<number | null>(null) // null = max dice
   const [lastBattle, setLastBattle] = useState<AttackOutcome | null>(null)
+  // Increments per battle so the banner remounts (enter/exit animation replays;
+  // rapid attacks replace the previous banner, they never queue)
+  const [battleSeq, setBattleSeq] = useState(0)
+  // Transient map streak: from → to, colored by outcome. Decoration on state —
+  // set after the API round-trip so the color reflects the real result.
+  const [arc, setArc] = useState<AttackArc | null>(null)
+  const arcSeq = useRef(0)
   const [occupyMove, setOccupyMove] = useState<{ fromId: string; toId: string; toName: string; max: number; count: number } | null>(null)
   const [showLinks, setShowLinks] = useState(() => localStorage.getItem('netsiege_showLinks') !== '0')
   const [inviteTarget, setInviteTarget] = useState<{ code?: string; gameId?: string } | null>(null)
@@ -406,6 +414,8 @@ function App() {
       setGameState(updated)
       if (updated.lastAttack) {
         setLastBattle(updated.lastAttack)
+        setBattleSeq(s => s + 1)
+        setArc({ fromId, toId, kind: 'attack', conquered: updated.lastAttack.conquered, seq: ++arcSeq.current })
         if (battleTimer.current) clearTimeout(battleTimer.current)
         battleTimer.current = setTimeout(() => setLastBattle(null), 5000)
       }
@@ -449,6 +459,7 @@ function App() {
         armies
       )
       setGameState(updated)
+      setArc({ fromId: fortifyModal.fromId, toId: fortifyModal.toId, kind: 'move', seq: ++arcSeq.current })
       fetchFeed(gameState.id)
     } catch (err) {
       console.error('Fortify failed:', err)
@@ -818,6 +829,7 @@ function App() {
             showLinks={showLinks}
             reachableIds={fortifyReachableIds}
             attackableIds={attackableIds}
+            arc={arc}
           />
           <button
             className={`links-toggle ${showLinks ? '' : 'off'}`}
@@ -834,17 +846,34 @@ function App() {
             action bar up mid-interaction (mis-taps landing on End Attack) */}
         {(isYourTurn || lastBattle) && gameState.status === 'active' && (
           <div className="battle-slot">
-            {lastBattle && (
-              <div className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}>
-                <span className="battle-dice">
-                  ⚔️ [{lastBattle.attackerDice.join(',')}] vs [{lastBattle.defenderDice.join(',')}]
-                </span>
-                <span className="battle-losses">
-                  −{lastBattle.attackerLosses} / −{lastBattle.defenderLosses}
-                </span>
-                <span className="battle-result">{lastBattle.conquered ? 'CONQUERED' : 'repelled'}</span>
-              </div>
-            )}
+            <MotionConfig reducedMotion="user">
+              <AnimatePresence>
+                {lastBattle && (
+                  <motion.div
+                    key={battleSeq}
+                    className={`battle-banner ${lastBattle.conquered ? 'conquered' : 'repelled'}`}
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 8 }}
+                    transition={{ duration: 0.18 }}
+                  >
+                    <span className="battle-dice">
+                      {lastBattle.attackerDice.map((d, i) => (
+                        <span className="die atk" key={`a${i}`} style={{ animationDelay: `${i * 60}ms` }}>{d}</span>
+                      ))}
+                      <span className="die-vs">vs</span>
+                      {lastBattle.defenderDice.map((d, i) => (
+                        <span className="die def" key={`d${i}`} style={{ animationDelay: `${(lastBattle.attackerDice.length + i) * 60}ms` }}>{d}</span>
+                      ))}
+                    </span>
+                    <span className="battle-losses">
+                      −{lastBattle.attackerLosses} / −{lastBattle.defenderLosses}
+                    </span>
+                    <span className="battle-result">{lastBattle.conquered ? 'CONQUERED' : 'repelled'}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </MotionConfig>
           </div>
         )}
 

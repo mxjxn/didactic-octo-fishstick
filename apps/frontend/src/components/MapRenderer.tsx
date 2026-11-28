@@ -1,5 +1,15 @@
+import { useEffect, useRef, useState } from 'react'
 import { Territory, Player } from '../types'
 import { MapDef } from '../data/maps'
+
+export interface AttackArc {
+  fromId: string
+  toId: string
+  kind: 'attack' | 'move'
+  conquered?: boolean
+  /** increments per event so a new attack remounts the overlay (replace, not queue) */
+  seq: number
+}
 
 interface MapRendererProps {
   mapDef: MapDef
@@ -13,6 +23,7 @@ interface MapRendererProps {
   showLinks?: boolean // adjacency connection lines (toggleable)
   reachableIds?: string[] // chained-fortify destinations to outline during fortify phase
   attackableIds?: string[] // enemy neighbors of the selection to outline during attack phase
+  arc?: AttackArc | null // transient attack/move streak + impact ring
 }
 
 const PLAYER_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c']
@@ -40,11 +51,35 @@ const MapRenderer = ({
   showLinks = true,
   reachableIds,
   attackableIds,
+  arc,
 }: MapRendererProps) => {
   const { viewBox } = mapDef
   const padding = 30
   const reachableSet = new Set(reachableIds || [])
   const attackableSet = new Set(attackableIds || [])
+
+  // State-change flashes: the numbers/fills update instantly on every render —
+  // these classes are pure decoration layered on top, replaced (never queued)
+  // whenever the next change lands.
+  const [flashes, setFlashes] = useState<Record<string, 'gain' | 'loss' | 'flip'>>({})
+  const prevArmies = useRef<Record<string, number>>({})
+  const prevOwners = useRef<Record<string, string | null>>({})
+  useEffect(() => {
+    const next: Record<string, 'gain' | 'loss' | 'flip'> = {}
+    for (const t of territories) {
+      const prevA = prevArmies.current[t.id]
+      const prevO = prevOwners.current[t.id]
+      if (prevA !== undefined && prevA !== t.armies) next[t.id] = t.armies > prevA ? 'gain' : 'loss'
+      if (prevO !== undefined && prevO !== t.ownerId) next[t.id] = 'flip'
+      prevArmies.current[t.id] = t.armies
+      prevOwners.current[t.id] = t.ownerId ?? null
+    }
+    if (Object.keys(next).length) {
+      setFlashes(next)
+      const timer = setTimeout(() => setFlashes({}), 700)
+      return () => clearTimeout(timer)
+    }
+  }, [territories])
 
   const territoryMap = new Map(territories.map(t => [t.id, t]))
   const territoryDefMap = new Map(mapDef.territories.map(t => [t.id, t]))
@@ -128,16 +163,36 @@ const MapRenderer = ({
               onClick={() => onTerritoryClick(def.id)}
               style={{ cursor: isSelectable ? 'pointer' : 'default' }}
             >
-              {/* Territory shape — circle placeholder */}
+              {/* Territory shape — circle placeholder.
+                  fill goes through style (not the attribute) so the CSS
+                  transition on fill animates conquests; opacity ride along. */}
               <circle
                 cx={x}
                 cy={y}
                 r={18}
-                fill={territory?.ownerId ? ownerColor : (mapDef.continentColors[def.continent] || '#555')}
+                style={{
+                  fill: territory?.ownerId ? ownerColor : (mapDef.continentColors[def.continent] || '#555'),
+                  opacity: territory?.ownerId ? 0.85 : 0.4,
+                }}
                 stroke={isSelected ? '#fff' : '#333'}
                 strokeWidth={isSelected ? 3 : 1.5}
-                opacity={territory?.ownerId ? 0.85 : 0.4}
+                className={flashes[def.id] === 'flip' ? 'conquer-pulse' : undefined}
               />
+
+              {/* Breathing halo on the persistent selection so the attacker stays obvious */}
+              {isSelected && (
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={23}
+                  fill="none"
+                  stroke="#fff"
+                  strokeWidth={1.2}
+                  opacity={0.5}
+                  pointerEvents="none"
+                  className="selected-pulse"
+                />
+              )}
 
               {/* Chained-fortify destination ring (fortify phase, while selecting) */}
               {reachableSet.has(def.id) && (
@@ -171,7 +226,7 @@ const MapRenderer = ({
                 />
               )}
 
-              {/* Army count */}
+              {/* Army count — flashes on change: green gain, red loss */}
               {territory && territory.armies > 0 && (
                 <text
                   x={x}
@@ -184,6 +239,11 @@ const MapRenderer = ({
                   stroke="#000"
                   strokeWidth={2}
                   paintOrder="stroke"
+                  className={
+                    flashes[def.id] === 'gain' ? 'army-flash-gain'
+                    : flashes[def.id] === 'loss' ? 'army-flash-loss'
+                    : undefined
+                  }
                 >
                   {territory.armies}
                 </text>
@@ -206,6 +266,38 @@ const MapRenderer = ({
           )
         })}
       </g>
+
+      {/* Transient attack/move streak — from → to, colored by outcome.
+          pointer-events: none, keyed by seq so each new attack REMOUNTS it
+          (rapid attacks replace the animation, they never queue), and it
+          never intercepts map taps. */}
+      {arc && (() => {
+        const fromDef = territoryDefMap.get(arc.fromId)
+        const toDef = territoryDefMap.get(arc.toId)
+        if (!fromDef || !toDef) return null
+        const x1 = scaleCoord(fromDef.x, 1000, viewBox.width, padding)
+        const y1 = scaleCoord(fromDef.y, 500, viewBox.height, padding)
+        const x2 = scaleCoord(toDef.x, 1000, viewBox.width, padding)
+        const y2 = scaleCoord(toDef.y, 500, viewBox.height, padding)
+        // Slight bow perpendicular to the line so the arc reads as a path, not a link
+        const dx = x2 - x1, dy = y2 - y1
+        const len = Math.hypot(dx, dy) || 1
+        const bow = Math.min(24, len * 0.15)
+        const cx = (x1 + x2) / 2 - (dy / len) * bow
+        const cy = (y1 + y2) / 2 + (dx / len) * bow
+        const color = arc.kind === 'move' ? '#60a5fa' : arc.conquered ? '#4ade80' : '#f87171'
+        return (
+          <g key={arc.seq} className="arc-overlay" pointerEvents="none">
+            <path
+              d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
+              className="arc-line"
+              stroke={color}
+              pathLength={100}
+            />
+            <circle cx={x2} cy={y2} r={18} fill="none" stroke={color} strokeWidth={2} className="impact-ring" />
+          </g>
+        )
+      })()}
     </svg>
   )
 }
