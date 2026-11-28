@@ -1,0 +1,171 @@
+/* Command strip — ONE fixed-height interaction region below the map.
+   The height is the contract: content swaps between states (with a short
+   cross-fade) but the box never grows, shrinks, or disappears mid-turn, so
+   the End-phase buttons below it can never shift under an in-flight tap. */
+.command-strip {
+  height: 92px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0.2rem auto 0;
+  padding: 0.3rem 0.6rem;
+  width: 100%;
+  max-width: 560px;
+  border-radius: 10px;
+  background: rgba(26, 26, 46, 0.55);
+  border: 1px solid rgba(100, 108, 255, 0.22);
+  overflow: hidden;
+}
+
+.strip-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+/* Row 1 — context line (what is selected / what will happen) */
+.strip-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strip-line.dim {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.strip-line.aim {
+  color: #f87171;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.strip-name {
+  font-weight: 700;
+  color: #fff;
+}
+
+.strip-text {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.strip-arrow {
+  color: #fbbf24;
+  font-weight: 800;
+}
+
+/* Row 2 — controls (slider / dice / commit buttons) */
+.strip-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  flex-wrap: nowrap;
+}
+
+.strip-slider {
+  flex: 1;
+  min-width: 110px;
+  max-width: 220px;
+  height: 28px;
+  accent-color: #646cff;
+  touch-action: pan-y;
+}
+
+.strip-count {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #fbbf24;
+  min-width: 1.4em;
+  text-align: center;
+}
+
+/* Commit button — same green family as the old Place button */
+.strip-go {
+  min-width: 88px;
+  padding: 0.55rem 1rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  border-radius: 8px;
+  border: 1px solid #4ade80;
+  background: #4ade80;
+  color: #000;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.strip-go:hover {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+/* Secondary button — cancel / stay */
+.strip-cancel {
+  min-width: 44px;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid #333;
+  background: #1a1a2e;
+  color: rgba(255, 255, 255, 0.7);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.strip-cancel.wide {
+  min-width: 64px;
+}
+
+.strip-cancel:hover {
+  border-color: #646cff;
+  color: #fff;
+}
+
+/* Dice segmented control — compact, only appears when max dice > 1 */
+.strip-dice {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.strip-dice-btn {
+  min-width: 2.1rem;
+  padding: 0.35rem 0.3rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  border-radius: 7px;
+  border: 1px solid #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.strip-dice-btn.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+@media (max-width: 380px) {
+  .strip-go {
+    min-width: 72px;
+    padding: 0.5rem 0.7rem;
+  }
+  .strip-dice-btn {
+    min-width: 1.9rem;
+  }
+}

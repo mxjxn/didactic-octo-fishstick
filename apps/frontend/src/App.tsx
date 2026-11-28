@@ -6,7 +6,7 @@ import ActivityFeed from './components/ActivityFeed'
 import Lobby from './components/Lobby'
 import WaitingRoom from './components/WaitingRoom'
 import ArmyModal from './components/ArmyModal'
-import AttackModal from './components/AttackModal'
+import CommandStrip, { StripMode } from './components/CommandStrip'
 import InviteView from './components/InviteView'
 import { GameState, ActivityEntry, AttackOutcome } from './types'
 import { apiClient, authClient, LobbyGame, MeUser } from './services/api'
@@ -63,9 +63,10 @@ function App() {
   const [fortifyModal, setFortifyModal] = useState<{ open: boolean; fromId: string; toId: string; maxArmies: number }>({
     open: false, fromId: '', toId: '', maxArmies: 0
   })
-  const [attackModal, setAttackModal] = useState<{ open: boolean; fromId: string; toId: string }>({
-    open: false, fromId: '', toId: ''
-  })
+  // Attack staging without a modal: the enemy tapped while a source is
+  // selected. The command strip shows the staged attack; its ATTACK button
+  // is the only thing that fires it.
+  const [attackTarget, setAttackTarget] = useState<string | null>(null)
   const [feedEntries, setFeedEntries] = useState<ActivityEntry[]>([])
   const [placementArmies, setPlacementArmies] = useState(1)
   const [attackDice, setAttackDice] = useState<number | null>(null) // null = max dice
@@ -291,34 +292,39 @@ function App() {
       return
     }
 
-    // Attack phase — two-click select
+    // Attack phase — source select, then stage an enemy in the command strip
     if (gameState.phase === 'attack') {
       if (!selectedTerritory) {
         if (territory.ownerId === currentPlayer.id && territory.armies > 1) {
           setSelectedTerritory(territoryId)
         }
+        return
+      }
+
+      if (territoryId === selectedTerritory) {
+        // Tap the source again: deselect — also drops any staged attack
+        setSelectedTerritory(null)
+        setAttackTarget(null)
+        return
+      }
+
+      const fromTerritory = gameState.territories.find(t => t.id === selectedTerritory)
+      if (!fromTerritory) return
+
+      if (territory.ownerId === currentPlayer.id) {
+        // Switch the attacker selection to this territory (fortifying is a
+        // fortify-phase action — never offer it here)
+        setSelectedTerritory(territory.armies > 1 ? territoryId : null)
+        setAttackTarget(null)
+      } else if (fromTerritory.neighbors.includes(territoryId)) {
+        // Adjacent enemy: STAGE the attack in the command strip. Nothing
+        // fires from the map tap — the strip's ATTACK button commits.
+        // The attacker STAYS selected, so repeat attacks are one tap on
+        // the next enemy instead of origin + destination again.
+        setAttackTarget(territoryId)
       } else {
-        if (territoryId === selectedTerritory) {
-          setSelectedTerritory(null)
-          return
-        }
-
-        const fromTerritory = gameState.territories.find(t => t.id === selectedTerritory)
-        if (!fromTerritory) return
-
-        if (territory.ownerId === currentPlayer.id) {
-          // Switch the attacker selection to this territory (fortifying is a
-          // fortify-phase action — never offer it here)
-          setSelectedTerritory(territory.armies > 1 ? territoryId : null)
-        } else if (fromTerritory.neighbors.includes(territoryId)) {
-          // Enemy adjacent territory: open the attack confirmation — the
-          // attack itself only fires from the dialog's Attack button.
-          // The attacker STAYS selected, so repeat attacks are one tap on
-          // the next enemy instead of origin + destination again.
-          setAttackModal({ open: true, fromId: fromTerritory.id, toId: territoryId })
-        } else {
-          showToast('Not adjacent — pick a connected territory')
-        }
+        setAttackTarget(null)
+        showToast('Not adjacent — pick a connected territory')
       }
       return
     }
@@ -375,8 +381,10 @@ function App() {
   }
 
   const handleAttackConfirm = async () => {
-    if (!gameState || !attackModal.open) return
-    const { fromId, toId } = attackModal
+    if (!gameState || !selectedTerritory || !attackTarget) return
+    const fromId = selectedTerritory
+    const toId = attackTarget
+    setAttackTarget(null)
     try {
       const updated = await apiClient.attack(gameState.id, fromId, toId, attackDice ?? undefined)
       setGameState(updated)
@@ -407,13 +415,12 @@ function App() {
       console.error('Attack failed:', err)
       showToast(errMsg(err))
     }
-    setAttackModal({ open: false, fromId: '', toId: '' })
     setAttackDice(null)
   }
 
+  // ✕ in the strip: drop the staged target, keep the source selected
   const handleAttackCancel = () => {
-    setAttackModal({ open: false, fromId: '', toId: '' })
-    setAttackDice(null)
+    setAttackTarget(null)
   }
 
   const handleFortifyConfirm = async (armies: number) => {
@@ -482,6 +489,7 @@ function App() {
   const handleAdvancePhase = async () => {
     if (!gameState) return
     setOccupyMove(null)
+    setAttackTarget(null)
     try {
       const updated = await apiClient.advancePhase(gameState.id)
       setGameState(updated)
@@ -496,6 +504,7 @@ function App() {
   const handleEndTurn = async () => {
     if (!gameState) return
     setOccupyMove(null)
+    setAttackTarget(null)
     try {
       const updated = await apiClient.endTurn(gameState.id)
       setGameState(updated)
@@ -515,6 +524,7 @@ function App() {
       setGameState(updated)
       setSelectedTerritory(null)
       setAttackDice(null)
+      setAttackTarget(null)
       setLastBattle(null)
       setOccupyMove(null)
       fetchFeed(gameState.id)
@@ -688,11 +698,6 @@ function App() {
       )
     }
 
-    // Attack confirmation dialog data (dice chooser lives in the dialog)
-    const atkFrom = attackModal.open ? gameState.territories.find(t => t.id === attackModal.fromId) : null
-    const atkTo = attackModal.open ? gameState.territories.find(t => t.id === attackModal.toId) : null
-    const atkMaxDice = atkFrom ? Math.min(3, atkFrom.armies - 1) : 0
-
     // Attackable enemies of the selection: red rings while aiming
     const attackableIds = gameState.phase === 'attack' && selectedTerritory && currentPlayer
       ? (gameState.territories.find(t => t.id === selectedTerritory)?.neighbors.filter(nId => {
@@ -705,6 +710,61 @@ function App() {
     const fortifyReachableIds = gameState.phase === 'fortify' && selectedTerritory && !gameState.hasFortified && currentPlayer
       ? computeFortifyReachable(gameState, currentPlayer.id, selectedTerritory)
       : []
+
+    // Command strip mode: the ONE region below the map that owns per-phase
+    // interaction (placement / attack staging / occupy). Its fixed height is
+    // the layout contract — only the content swaps.
+    const myTurnActive = isYourTurn && !youAreEliminated && gameState.status === 'active'
+    let stripMode: StripMode = { kind: 'hidden' }
+    if (myTurnActive && currentPlayer) {
+      if (gameState.phase === 'placement') {
+        stripMode = selectedTerritory
+          ? {
+              kind: 'placement-source',
+              toName: gameState.territories.find(t => t.id === selectedTerritory)?.name || '',
+              armiesToPlace: currentPlayer.armiesToPlace,
+              count: Math.min(placementArmies, Math.max(1, currentPlayer.armiesToPlace)),
+              onCount: setPlacementArmies,
+              onPlace: handlePlacementConfirm,
+            }
+          : { kind: 'placement-idle', armiesToPlace: currentPlayer.armiesToPlace }
+      } else if (gameState.phase === 'attack') {
+        if (occupyMove) {
+          stripMode = {
+            kind: 'attack-occupy',
+            toName: occupyMove.toName,
+            max: occupyMove.max,
+            count: occupyMove.count,
+            onCount: (n) => setOccupyMove({ ...occupyMove, count: n }),
+            onMove: handleOccupyConfirm,
+            onStay: handleOccupyStay,
+          }
+        } else {
+          const from = selectedTerritory ? gameState.territories.find(t => t.id === selectedTerritory) : null
+          const to = attackTarget ? gameState.territories.find(t => t.id === attackTarget) : null
+          if (from && to) {
+            stripMode = {
+              kind: 'attack-staged',
+              fromName: from.name,
+              fromArmies: from.armies,
+              toName: to.name,
+              toArmies: to.armies,
+              maxDice: Math.min(3, from.armies - 1),
+              dice: attackDice,
+              onDice: setAttackDice,
+              onAttack: handleAttackConfirm,
+              onCancel: handleAttackCancel,
+            }
+          } else if (from) {
+            stripMode = { kind: 'attack-source', fromName: from.name, fromArmies: from.armies }
+          } else {
+            stripMode = { kind: 'attack-idle' }
+          }
+        }
+      } else if (gameState.phase === 'fortify') {
+        stripMode = { kind: 'fortify', done: !!gameState.hasFortified }
+      }
+    }
 
     return (
       <div className="app">
@@ -763,69 +823,19 @@ function App() {
           </div>
         )}
 
+        {myTurnActive && <CommandStrip mode={stripMode} />}
+
         {isYourTurn && !youAreEliminated && (
         <div className="actions">
-        {/* Placement: slider + Place button */}
-        {gameState.phase === 'placement' && currentPlayer && (
-          <>
-            <span className="armies-remaining">
-              {currentPlayer.armiesToPlace} to place
-            </span>
-            {selectedTerritory && (
-              <div className="placement-slider-row">
-                <input
-                  type="range"
-                  min={1}
-                  max={currentPlayer.armiesToPlace}
-                  value={placementArmies}
-                  onChange={(e) => setPlacementArmies(parseInt(e.target.value))}
-                  className="placement-slider"
-                />
-                <button
-                  className="place-btn"
-                  onClick={handlePlacementConfirm}
-                  disabled={placementArmies < 1}
-                >
-                  Place {placementArmies}
-                </button>
-              </div>
-            )}
-            {!selectedTerritory && <span className="placement-hint">Tap a territory to place</span>}
+          {gameState.phase === 'placement' && (
             <button onClick={handleAdvancePhase}>End Placement</button>
-          </>
-        )}
-            {gameState.phase === 'attack' && (
-              <>
-                {occupyMove && (
-                  <div className="occupy-row">
-                    <span className="occupy-label">Into {occupyMove.toName}:</span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={occupyMove.max}
-                      value={occupyMove.count}
-                      onChange={(e) => setOccupyMove({ ...occupyMove, count: parseInt(e.target.value) })}
-                      className="occupy-slider"
-                      aria-label="Armies to move into conquered territory"
-                    />
-                    <span className="occupy-count">{occupyMove.count}</span>
-                    <button className="occupy-go" onClick={handleOccupyConfirm}>Move</button>
-                    <button className="occupy-stay" onClick={handleOccupyStay}>Stay</button>
-                  </div>
-                )}
-                <button onClick={handleAdvancePhase}>End Attack</button>
-              </>
-            )}
-            {gameState.phase === 'fortify' && (
-              <>
-                {gameState.hasFortified ? (
-                  <span className="fortified-hint">✓ armies moved</span>
-                ) : (
-                  <span className="placement-hint">Tap a territory, then a connected one — one move</span>
-                )}
-                <button onClick={handleEndTurn}>End Turn</button>
-              </>
-            )}
+          )}
+          {gameState.phase === 'attack' && (
+            <button onClick={handleAdvancePhase}>End Attack</button>
+          )}
+          {gameState.phase === 'fortify' && (
+            <button onClick={handleEndTurn}>End Turn</button>
+          )}
             {gameState.canResetTurn && (
               <button className="reset-btn" onClick={handleResetTurn}>↩️ Reset Turn</button>
             )}
@@ -850,19 +860,6 @@ function App() {
           toName={gameState.territories.find(t => t.id === fortifyModal.toId)?.name}
           onConfirm={handleFortifyConfirm}
           onCancel={() => setFortifyModal({ open: false, fromId: '', toId: '', maxArmies: 0 })}
-        />
-
-        <AttackModal
-          isOpen={attackModal.open}
-          fromName={atkFrom?.name || ''}
-          fromArmies={atkFrom?.armies || 0}
-          toName={atkTo?.name || ''}
-          toArmies={atkTo?.armies || 0}
-          maxDice={atkMaxDice}
-          dice={attackDice}
-          onDiceSelect={setAttackDice}
-          onConfirm={handleAttackConfirm}
-          onCancel={handleAttackCancel}
         />
 
         {toast && <div className="toast" role="status">{toast}</div>}
