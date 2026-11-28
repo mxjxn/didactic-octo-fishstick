@@ -128,7 +128,8 @@ export default function Lobby({ me, onGameJoined }: LobbyProps) {
 
   return (
     <div className="lobby">
-      <h1>Farcaster Risk</h1>
+      <h1>NetSiege</h1>
+      <p className="lobby-brand">A game of territory on <strong>Hypersnap</strong> — the network sieging the net back.</p>
       <p className="lobby-username">Playing as {me.username}</p>
 
       <Dashboard games={myGames} meId={me.id} onResume={onGameJoined} />

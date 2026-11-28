@@ -35,6 +35,15 @@ h1 {
   margin-bottom: 0.5rem;
 }
 
+.lobby-brand {
+  color: #9a9a9a;
+  font-size: 0.85rem;
+  margin: 0 0 0.6rem;
+  max-width: 42ch;
+  line-height: 1.45;
+}
+.lobby-brand strong { color: inherit; }
+
 .lobby-username {
   color: rgba(255, 255, 255, 0.5);
   margin-bottom: 2rem;
@@ -1163,43 +1172,72 @@ h1 {
   color: inherit;
 }
 .account-error { color: #ff8b8b; width: 100%; margin: 0; font-size: 0.8rem; }
-.account-ok { color: #6fcf6f; width: 100%; margin: 0; font-size: 0.8rem; }
 
-/* ===== One-time recovery code modal ===== */
-.recovery-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,0.65);
+/* ===== Hypersnap gate (signed-out front door) ===== */
+.gate {
+  min-height: 100vh;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(24px, 7vw, 64px);
+  max-width: 680px;
+  margin: 0 auto;
+}
+.gate-hero { margin-bottom: 40px; }
+.gate-wordmark {
+  margin: 0;
+  font-size: clamp(2.4rem, 10vw, 3.6rem);
+  letter-spacing: 0.12em;
+  font-weight: 800;
+  line-height: 1;
+}
+.gate-tagline {
+  margin: 14px 0 0;
+  font-size: clamp(1.05rem, 4.5vw, 1.3rem);
+  line-height: 1.4;
+  max-width: 24ch;
+}
+.gate-sub { margin: 10px 0 0; font-size: 0.9rem; color: #9a9a9a; line-height: 1.45; max-width: 40ch; }
+.gate-sub strong { color: inherit; }
+.gate-invite-note {
+  margin: 18px 0 0;
+  font-size: 0.85rem;
+  color: #6fcf6f;
+}
+.gate-main { display: flex; flex-direction: column; gap: 28px; width: 100%; }
+.gate-how h2 { margin: 0 0 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #9a9a9a; }
+.gate-how p { margin: 0; font-size: 0.95rem; line-height: 1.5; max-width: 46ch; }
+.gate-dev {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   align-items: center;
-  justify-content: center;
-  z-index: 200;
-  padding: 20px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(255,255,255,0.12);
 }
-.recovery-card {
-  max-width: 380px;
-  width: 100%;
-  background: #1c1c22;
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 14px;
-  padding: 22px;
-  text-align: center;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+.gate-dev label { width: 100%; margin: 0 0 2px; font-size: 0.78rem; color: #9a9a9a; }
+.gate-dev input {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: rgba(0,0,0,0.3);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 6px;
+  color: inherit;
+  font-size: 0.95rem;
 }
-.recovery-card h3 { margin: 0 0 8px; font-size: 1.05rem; }
-.recovery-sub { margin: 0 0 14px; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
-.recovery-code {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 1.3rem;
-  letter-spacing: 2px;
-  padding: 12px;
-  background: rgba(0,0,0,0.35);
-  border: 1px dashed rgba(255,255,255,0.3);
-  border-radius: 10px;
-  margin: 0 0 10px;
-  user-select: all;
+.gate-dev input::placeholder { color: #6a6a6a; }
+.gate-dev button {
+  padding: 10px 18px;
+  background: var(--accent, #4ade80);
+  color: #10231a;
+  border: none;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 0.95rem;
 }
-.recovery-hint { margin: 0 0 16px; font-size: 0.78rem; color: #9a9a9a; }
+.gate-dev button:disabled { opacity: 0.6; }
+.gate-error { width: 100%; margin: 2px 0 0; color: #ff8b8b; font-size: 0.8rem; }
 
 /* ===== Attack-phase layout stability (mis-tap fixes) ===== */
 

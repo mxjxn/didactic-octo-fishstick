@@ -12,11 +12,10 @@ datasource db {
 
 model User {
   id            String   @id @default(cuid())
-  farcasterFid  Int?     @unique   // set only for FC/HS-linked identities; guests are null
+  farcasterFid  Int      @unique   // Hypersnap identity — every account is HS-keyed (no guests)
   numId         Int?     @unique   // stable numeric player key for game-logic (never a real fid)
   username      String
   displayName   String?
-  recoveryCodeHash String? @unique  // guests: sha256 of the shown-once recovery code
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 

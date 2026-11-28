@@ -12,6 +12,7 @@ import InviteView from './components/InviteView'
 import { GameState, ActivityEntry, AttackOutcome } from './types'
 import { apiClient, authClient, LobbyGame, MeUser } from './services/api'
 import AccountBar from './components/AccountBar'
+import { Gate } from './components/Gate'
 import { CLASSIC_RISK_MAP } from './data/maps'
 
 interface FarcasterContext {
@@ -49,13 +50,9 @@ function computeFortifyReachable(gameState: GameState, ownerId: string, fromId: 
 
 function App() {
   const [isReady, setIsReady] = useState(false)
-  // The account identity: a guest row keyed by an httpOnly session cookie
-  // (miniapp users get the account keyed to their embedded identity instead)
+  // The account identity: keyed to the Hypersnap FID, held by an httpOnly
+  // session cookie (embedded handshake or the dev/test gate sign-in)
   const [me, setMe] = useState<MeUser | null>(null)
-  // Guest onboarding: the recovery code is shown exactly once, right here
-  const [newRecovery, setNewRecovery] = useState<{ code: string; username: string } | null>(null)
-  const [recoverInput, setRecoverInput] = useState('')
-  const [accountError, setAccountError] = useState<string | null>(null)
   const [view, setView] = useState<AppView>('landing')
   const [lobbyGame, setLobbyGame] = useState<LobbyGame | null>(null)
   const [gameState, setGameState] = useState<GameState | null>(null)
@@ -133,11 +130,12 @@ function App() {
     }
   }
 
-  // Identity bootstrap. Two worlds:
-  //  - Embedded (Farcaster/Hypersnap miniapp): the account is keyed to the
+  // Identity bootstrap. Hypersnap-only:
+  //  - Embedded (Hypersnap/Farcaster miniapp): the account is keyed to the
   //    embedded identity via /api/auth/miniapp, which attaches a session cookie.
-  //  - Standalone web: try the session cookie; if none, provision a guest
-  //    account in one call and show the recovery code once.
+  //  - Standalone web: session cookie, or the signed-out Gate (dev/test FID
+  //    entry) until consumer Hypersnap clients ship. No guests, ever —
+  //    nobody writes down characters to play.
   useEffect(() => {
     const load = async () => {
       const inMiniapp = window.parent !== window && typeof window.parent.postMessage === 'function'
@@ -157,24 +155,16 @@ function App() {
               const user = await authClient.miniapp(fid, ctx.user?.username)
               setMe(user)
             } else {
-              // Embedded but not signed in — treat like web (guest session)
+              // Embedded but not signed into the client — same gate as web
               const user = await authClient.getMe().catch(() => null)
-              if (!user) {
-                const { user: guest, recoveryCode } = await authClient.createGuest()
-                setMe(guest)
-                setNewRecovery({ code: recoveryCode, username: guest.username })
-              } else {
-                setMe(user)
-              }
+              if (user) setMe(user)
             }
           } catch {
             try {
               const user = await authClient.getMe()
               setMe(user)
             } catch {
-              const { user: guest, recoveryCode } = await authClient.createGuest()
-              setMe(guest)
-              setNewRecovery({ code: recoveryCode, username: guest.username })
+              // stay signed out — the Gate shows
             }
           }
         } catch (error) {
@@ -184,31 +174,21 @@ function App() {
             const user = await authClient.getMe()
             setMe(user)
           } catch {
-            const { user: guest, recoveryCode } = await authClient.createGuest()
-            setMe(guest)
-            setNewRecovery({ code: recoveryCode, username: guest.username })
+            // stay signed out — the Gate shows
           }
           setIsReady(true)
         }
         return
       }
 
-      // Standalone web — session cookie or fresh guest
+      // Standalone web — session cookie or the signed-out Gate
       console.log('Standalone mode — session auth')
       setIsReady(true)
       try {
         const user = await authClient.getMe()
         setMe(user)
       } catch {
-        try {
-          const { user, recoveryCode } = await authClient.createGuest()
-          setMe(user)
-          setNewRecovery({ code: recoveryCode, username: user.username })
-        } catch (err) {
-          // Rate-limited (10/hour/IP) or backend down — land on a retry screen
-          setAccountError((err as { response?: { data?: { error?: string } } })?.response?.data?.error
-            || 'Could not create a guest account — check your connection and reload.')
-        }
+        // Signed out: render the Gate (dev/test sign-in until HS clients ship)
       }
     }
 
@@ -593,26 +573,15 @@ function App() {
     return <div className="loading">Loading...</div>
   }
 
+  // Signed out — the Hypersnap gate (dev/test FID entry until HS clients ship)
+  if (view === 'landing' && !me) {
+    return <Gate onSignedIn={setMe} />
+  }
+
   // Landing page (me present ⇒ session is live)
   if (view === 'landing' && me) {
     return (
       <>
-        {newRecovery && (
-          <div className="recovery-overlay">
-            <div className="recovery-card">
-              <h3>Keep this recovery code</h3>
-              <p className="recovery-sub">
-                You're playing as <strong>{newRecovery.username}</strong>. If you clear your browser
-                or switch phones, this code restores your account and games.
-              </p>
-              <div className="recovery-code">{newRecovery.code}</div>
-              <p className="recovery-hint">Write it down somewhere safe — it's shown only once.</p>
-              <button className="lobby-btn primary" onClick={() => setNewRecovery(null)}>
-                Got it — let's play
-              </button>
-            </div>
-          </div>
-        )}
         <AccountBar
           me={me}
           onNameChange={async (name: string) => {
@@ -628,38 +597,12 @@ function App() {
             await authClient.logout()
             window.location.href = '/'
           }}
-          onRecover={async (code: string) => {
-            try {
-              const user = await authClient.recover(code)
-              setMe(user)
-              return true
-            } catch {
-              return false
-            }
-          }}
-          recoverInput={recoverInput}
-          setRecoverInput={setRecoverInput}
-          recoverError={accountError}
-          setRecoverError={setAccountError}
         />
         <Lobby
           me={me}
           onGameJoined={handleGameJoined}
         />
       </>
-    )
-  }
-
-  // Guest creation failed (rate limit / backend down) — explicit retry screen
-  if (view === 'landing' && accountError && !me) {
-    return (
-      <div className="lobby" style={{ maxWidth: 420, margin: '0 auto' }}>
-        <h1>NetSiege</h1>
-        <p className="lobby-error">{accountError}</p>
-        <button className="lobby-btn primary" onClick={() => window.location.reload()}>
-          Reload
-        </button>
-      </div>
     )
   }
 

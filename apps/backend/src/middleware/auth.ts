@@ -15,10 +15,11 @@ declare global {
  * 1. Read the httpOnly `netsiege_session` cookie → sha256 → Session row → user.
  * 2. No cookie / expired → 401.
  *
- * Account creation happens at POST /api/auth/guest (web) or
- * POST /api/auth/miniapp (embedded-app identity bridge). The old
- * body/query `farcasterFid` fallback is gone — it let anyone claim any
- * fid, and every standalone visitor collapsed into the same dev user.
+ * Account creation happens only at POST /api/auth/miniapp — the Hypersnap
+ * identity bridge (embedded miniapp handshake, or the plain-browser dev/test
+ * gate posting an FID until consumer HS clients ship). Guests and recovery
+ * codes are gone. The old body/query farcasterFid fallback is long dead —
+ * it let anyone claim any fid.
  */
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {

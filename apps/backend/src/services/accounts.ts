@@ -3,9 +3,12 @@ import type { Response } from 'express'
 import { prisma } from '@farcaster-risk/database'
 
 // Account/session primitives shared by the auth routes and the auth middleware.
-// Identity model: an internal Account (User row) with optional attachable
-// identities (farcasterFid for FC/HS links — passkeys later). Game logic never
-// sees anything but the account's numId, so providers can come and go.
+// Identity model (Hypersnap-only, Nov 28): an internal Account (User row) keyed
+// by a farcasterFid. The embedded miniapp handshake is the identity path; a
+// plain-browser FID entry exists as the dev/test gate until consumer
+// Hypersnap clients ship. Game logic never sees anything but the account's
+// numId. Guests and recovery codes are GONE — nobody writes down characters
+// to play a game.
 
 export const SESSION_COOKIE = 'netsiege_session'
 export const SESSION_DAYS = 30
@@ -35,23 +38,7 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return out
 }
 
-// --- Guest names: rank + animal, with a numeric suffix on collision ---
-
-const RANKS = [
-  'Admiral', 'Captain', 'Commander', 'Colonel', 'General', 'Sergeant',
-  'Major', 'Commodore', 'Lieutenant', 'Warrant', 'Marshal', 'Captain',
-]
-const ANIMALS = [
-  'Walrus', 'Axolotl', 'Penguin', 'Mongoose', 'Lemur', 'Otter', 'Heron',
-  'Ibex', 'Narwhal', 'Puffin', 'Badger', 'Falcon', 'Marmot', 'Toucan',
-  'Wolverine', 'Pelican', 'Pangolin', 'Osprey', 'Sable', 'Gharial',
-]
-
-export function randomGuestName(): string {
-  const rank = RANKS[Math.floor(Math.random() * RANKS.length)]
-  const animal = ANIMALS[Math.floor(Math.random() * ANIMALS.length)]
-  return `${rank} ${animal}`
-}
+// --- Display names ---
 
 const BAD_NAMES = ['admin', 'administrator', 'netsiege', 'moderator', 'system', 'null', 'undefined']
 
@@ -63,34 +50,6 @@ export function validateDisplayName(raw: string): { ok: true; name: string } | {
   if (name.length > 20) return { ok: false, error: 'Name must be 20 characters or fewer' }
   if (BAD_NAMES.includes(name.toLowerCase())) return { ok: false, error: 'That name is reserved — pick another' }
   return { ok: true, name }
-}
-
-async function uniqueGuestName(): Promise<string> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const candidate = attempt < 10
-      ? randomGuestName()
-      : `${randomGuestName()} ${Math.floor(Math.random() * 900) + 100}`
-    const existing = await prisma.user.findFirst({ where: { username: candidate }, select: { id: true } })
-    if (!existing) return candidate
-  }
-  // astronomically unlikely fallback
-  return `Player ${Date.now() % 100000}`
-}
-
-// --- Recovery codes: XXXX-XXXX-XXXX, stored hashed, shown once at creation ---
-
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no 0/O/1/I
-
-export function generateRecoveryCode(): string {
-  const chars: string[] = []
-  for (let i = 0; i < 12; i++) {
-    chars.push(CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)])
-  }
-  return `${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`
-}
-
-export function normalizeRecoveryCode(raw: string): string {
-  return (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 }
 
 // --- Numeric player keys (game-logic identifies players by number) ---
@@ -155,21 +114,6 @@ export async function destroySession(token: string): Promise<void> {
 
 export function toAccountUser(u: { id: string; username: string; farcasterFid: number | null; numId: number | null }): AccountUser {
   return { id: u.id, username: u.username, farcasterFid: u.farcasterFid, numId: u.numId ?? 0 }
-}
-
-// Create a fresh guest account: auto name, numId, recovery code (returned once).
-export async function createGuestAccount(): Promise<{ user: AccountUser; recoveryCode: string }> {
-  const username = await uniqueGuestName()
-  const numId = await nextNumId()
-  const recoveryCode = generateRecoveryCode()
-  const user = await prisma.user.create({
-    data: {
-      username,
-      numId,
-      recoveryCodeHash: sha256hex(normalizeRecoveryCode(recoveryCode)),
-    },
-  })
-  return { user: toAccountUser(user), recoveryCode }
 }
 
 // --- Tiny in-memory IP rate limiter (per-process; fine pre-launch) ---

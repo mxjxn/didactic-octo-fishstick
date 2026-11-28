@@ -17,20 +17,13 @@ export interface LobbyGame extends GameState {
   creatorUserId?: string
 }
 
-// --- Auth / account ---
+// --- Auth / account (Hypersnap-only) ---
 
 export const authClient = {
-  // Current session's user (401 when none — caller then provisions a guest)
+  // Current session's user (401 when none — the signed-out web client shows the gate)
   async getMe(): Promise<MeUser> {
     const response = await axios.get(`${API_BASE_URL}/auth/me`)
     return response.data.user
-  },
-
-  // Create an anonymous guest account (zero-friction web entry).
-  // Returns the recovery code ONCE — the UI shows it once.
-  async createGuest(name?: string): Promise<{ user: MeUser; recoveryCode: string }> {
-    const response = await axios.post(`${API_BASE_URL}/auth/guest`, name ? { name } : {})
-    return response.data
   },
 
   // Change display name
@@ -39,14 +32,9 @@ export const authClient = {
     return response.data.user
   },
 
-  // Exchange a recovery code for a session (lost cookie / new device)
-  async recover(code: string): Promise<MeUser> {
-    const response = await axios.post(`${API_BASE_URL}/auth/recover`, { code })
-    return response.data.user
-  },
-
-  // Identity bridge for the embedded (miniapp) client — the server keys the
-  // account by the embedded identity and attaches a session cookie.
+  // Identity bridge — THE sign-in path. Embedded: the miniapp handshake keys
+  // the account by the client's FID. Plain browser: the dev/test gate posts
+  // an FID here until consumer Hypersnap clients ship.
   async miniapp(fid: number, username?: string): Promise<MeUser> {
     const response = await axios.post(`${API_BASE_URL}/auth/miniapp`, { fid, username })
     return response.data.user
