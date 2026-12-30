@@ -14,6 +14,7 @@ import {
 } from '../services/accounts'
 import { requireAuth } from '../middleware/auth'
 import { getUserData, issueNonce, verifyQuickAuth } from '../services/hypersnap'
+import { validateInitData, ensureTelegramUser } from '../services/telegram'
 
 const router = Router()
 
@@ -120,6 +121,32 @@ router.post('/miniapp', async (req, res) => {
   } catch (error) {
     console.error('Error in miniapp auth:', error)
     res.status(500).json({ error: 'Miniapp auth failed' })
+  }
+})
+
+// Telegram mini app sign-in — initData validated server-side (HMAC-SHA256
+// with the bot token as secret, auth_date freshness checked). The WebApp only
+// carries real initData inside Telegram, so this is the verified path; there
+// is no dev-trust fallback here on purpose.
+router.post('/telegram', async (req, res) => {
+  try {
+    const rl = rateLimit(`tgauth:${clientIp(req)}`, 20, 60 * 60 * 1000)
+    if (!rl.ok) return res.status(429).json({ error: 'Too many requests' })
+
+    const initData = typeof req.body?.initData === 'string' ? req.body.initData : ''
+    const token = process.env.TELEGRAM_BOT_TOKEN || ''
+    if (!token) return res.status(503).json({ error: 'Telegram sign-in not configured' })
+
+    const tgUser = validateInitData(initData, token)
+    if (!tgUser) return res.status(401).json({ error: 'Invalid Telegram identity' })
+
+    const user = await ensureTelegramUser(tgUser)
+    const t = await createSession(user.id)
+    setSessionCookie(res, t)
+    res.json({ user: toAccountUser(user) })
+  } catch (error) {
+    console.error('Error in telegram auth:', error)
+    res.status(500).json({ error: 'Telegram auth failed' })
   }
 })
 

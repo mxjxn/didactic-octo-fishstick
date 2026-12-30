@@ -10,6 +10,7 @@ export interface MeUser {
   id: string
   username: string
   farcasterFid: number | null
+  telegramId?: string | null
 }
 
 export interface LobbyGame extends GameState {
@@ -45,6 +46,13 @@ export const authClient = {
   // Dev/test identity (raw FID — dev trust only, plain-browser playtesting)
   async miniapp(fid: number, username?: string): Promise<MeUser> {
     const response = await axios.post(`${API_BASE_URL}/auth/miniapp`, { fid, username })
+    return response.data.user
+  },
+
+  // Telegram mini app sign-in: initData straight from Telegram.WebApp, HMAC-
+  // validated server-side with the bot token. Only non-empty inside Telegram.
+  async telegram(initData: string): Promise<MeUser> {
+    const response = await axios.post(`${API_BASE_URL}/auth/telegram`, { initData })
     return response.data.user
   },
 

@@ -19,6 +19,7 @@ import {
 import { getMap, mapHas } from '@farcaster-risk/maps'
 import { nextNumId } from './accounts'
 import { getUserData, sendNotification } from './hypersnap'
+import { sendTelegramMessage } from './telegram'
 
 const DEFAULT_TURN_HOURS = 24
 const MAX_TURN_HOURS = 48
@@ -212,7 +213,7 @@ export class GameService {
 
   // --- Public API ---
 
-  async createGame(userId: string, turnTimerHours?: number, mapId?: string): Promise<ServerGame> {
+  async createGame(userId: string, turnTimerHours?: number, mapId?: string, telegramChatId?: bigint | null): Promise<ServerGame> {
     const timerHours = Math.min(Math.max(turnTimerHours || DEFAULT_TURN_HOURS, 1), MAX_TURN_HOURS)
     const resolvedMapId = mapId && mapHas(mapId) ? mapId : 'classic'
 
@@ -257,6 +258,7 @@ export class GameService {
         inviteCode,
         turnTimerHours: timerHours,
         mapId: resolvedMapId,
+        telegramChatId: telegramChatId ?? null,
         players: {
           create: {
             userId: user.id,
@@ -565,6 +567,10 @@ export class GameService {
     // guests get no push channel — they see it on their next visit)
     const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
     if (nextPlayer && updated.status === 'active') {
+      // Group feed — thin handoff ping into the chat the game came from
+      this.sendGroupHandoff(gameId, updated).catch(err =>
+        console.error(`[tgfeed] Handoff feed failed for game ${gameId}:`, err)
+      )
       // Auto-advance bot turns immediately (real or converted bots)
       if (nextPlayer.isBot) {
         setTimeout(() => this.runBotTurn(gameId).catch(err =>
@@ -615,6 +621,30 @@ export class GameService {
       targetFid,
       '⚔️ Your turn!',
       "It's your turn in NetSiege. Don't let your timer run out!",
+    )
+  }
+
+  // Thin Telegram group feed (Phase 3): one handoff ping per turn into the
+  // chat the game was created from — @mention the next player, never per-move
+  // spam (decided 2026-12-28). Inert for games with no telegramChatId, and
+  // sendTelegramMessage itself is inert without TELEGRAM_BOT_TOKEN.
+  private async sendGroupHandoff(gameId: string, state: GameState): Promise<void> {
+    const game = await prisma.game.findUnique({
+      where: { id: gameId },
+      select: { telegramChatId: true, inviteCode: true, turnNumber: true, winner: true },
+    })
+    if (!game?.telegramChatId || !game.inviteCode) return
+    const base = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
+    if (state.status === 'finished') {
+      await sendTelegramMessage(game.telegramChatId, `🏆 NetSiege ${game.inviteCode} finished${game.winner ? ` — winner: ${game.winner}` : ''}. ${base}/g/${game.inviteCode}`)
+      return
+    }
+    const next = state.players.find(p => p.id === state.currentPlayerId)
+    if (!next) return
+    const name = next.username ? `@${next.username.replace(/^@/, '')}` : 'Next player'
+    await sendTelegramMessage(
+      game.telegramChatId,
+      `⚔️ NetSiege ${game.inviteCode} — ${name}, it's your turn (turn ${(game.turnNumber || 0) + 1}). ${base}/g/${game.inviteCode}`,
     )
   }
 
@@ -794,6 +824,10 @@ export class GameService {
           // Notify next player (bots auto-advance instead; guests have no push channel)
           const nextPlayer = updated.players.find(p => p.id === updated.currentPlayerId)
           if (nextPlayer && updated.status === 'active') {
+            // Group feed — thin handoff ping into the chat the game came from
+            this.sendGroupHandoff(game.id, updated).catch(err =>
+              console.error(`[tgfeed] Handoff feed failed after auto-skip in game ${game.id}:`, err)
+            )
             if (nextPlayer.isBot) {
               setTimeout(() => this.runBotTurn(game.id).catch(err =>
                 console.error(`[bot] Post-skip bot turn failed for ${game.id}:`, err)), 500)
