@@ -107,6 +107,16 @@ export async function ensureTelegramUser(tg: TelegramInitUser) {
 
 // --- Thin group feed (Phase 3) ---
 
+// Invite deep link: opens the registered BotFather mini app straight into the
+// invite preview (startapp carries the invite code; the app routes it through
+// the same preview flow as /g/CODE — never auto-join). Null when
+// TELEGRAM_APP_URL is unset so callers fall back to their web invite links.
+export function telegramInviteLink(inviteCode: string): string | null {
+  const base = process.env.TELEGRAM_APP_URL
+  if (!base) return null
+  return `${base.replace(/\/+$/, '')}?startapp=${encodeURIComponent(inviteCode)}`
+}
+
 let feedTokenMissingLogged = false
 
 export async function sendTelegramMessage(chatId: bigint | string, text: string): Promise<void> {

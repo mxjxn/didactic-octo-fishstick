@@ -19,7 +19,7 @@ import {
 import { getMap, mapHas } from '@farcaster-risk/maps'
 import { nextNumId } from './accounts'
 import { getUserData, sendNotification } from './hypersnap'
-import { sendTelegramMessage } from './telegram'
+import { sendTelegramMessage, telegramInviteLink } from './telegram'
 
 const DEFAULT_TURN_HOURS = 24
 const MAX_TURN_HOURS = 48
@@ -634,9 +634,11 @@ export class GameService {
       select: { telegramChatId: true, inviteCode: true, turnNumber: true, winner: true },
     })
     if (!game?.telegramChatId || !game.inviteCode) return
-    const base = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
+    const link =
+      telegramInviteLink(game.inviteCode) ??
+      `${process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'}/g/${game.inviteCode}`
     if (state.status === 'finished') {
-      await sendTelegramMessage(game.telegramChatId, `🏆 NetSiege ${game.inviteCode} finished${game.winner ? ` — winner: ${game.winner}` : ''}. ${base}/g/${game.inviteCode}`)
+      await sendTelegramMessage(game.telegramChatId, `🏆 NetSiege ${game.inviteCode} finished${game.winner ? ` — winner: ${game.winner}` : ''}. ${link}`)
       return
     }
     const next = state.players.find(p => p.id === state.currentPlayerId)
@@ -644,7 +646,7 @@ export class GameService {
     const name = next.username ? `@${next.username.replace(/^@/, '')}` : 'Next player'
     await sendTelegramMessage(
       game.telegramChatId,
-      `⚔️ NetSiege ${game.inviteCode} — ${name}, it's your turn (turn ${(game.turnNumber || 0) + 1}). ${base}/g/${game.inviteCode}`,
+      `⚔️ NetSiege ${game.inviteCode} — ${name}, it's your turn (turn ${(game.turnNumber || 0) + 1}). ${link}`,
     )
   }
 

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import crypto from 'crypto'
 import { prisma } from '@farcaster-risk/database'
 import { GameService } from '../services/GameService'
-import { ensureTelegramUser, TelegramInitUser } from '../services/telegram'
+import { ensureTelegramUser, telegramInviteLink, TelegramInitUser } from '../services/telegram'
 
 // Service-key internal API — the machine surface for Hermes gateway slash
 // commands (/newgame /join /mygames /gamestatus). NOT for browsers or mini
@@ -90,10 +90,12 @@ router.post('/telegram/games', async (req, res) => {
     const hours = Number(req.body?.turnTimerHours) || undefined
 
     const game = await gameService.createGame(parsed.user.id, hours, undefined, chatId)
-    const base = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
     res.json({
       ...compactWithMyTurn(game, parsed.numId),
-      url: game.inviteCode ? `${base}/g/${game.inviteCode}` : undefined,
+      url: game.inviteCode
+        ? telegramInviteLink(game.inviteCode) ??
+          `${process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'}/g/${game.inviteCode}`
+        : undefined,
     })
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create game' })
@@ -110,10 +112,12 @@ router.post('/telegram/games/join', async (req, res) => {
     if (!code) return res.status(400).json({ error: 'code required' })
 
     const game = await gameService.joinGame(parsed.user.id, code)
-    const base = process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'
     res.json({
       ...compactWithMyTurn(game, parsed.numId),
-      url: game.inviteCode ? `${base}/g/${game.inviteCode}` : undefined,
+      url: game.inviteCode
+        ? telegramInviteLink(game.inviteCode) ??
+          `${process.env.MINIAPP_URL || 'https://netsiege.mxjxn.com'}/g/${game.inviteCode}`
+        : undefined,
     })
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Could not join game' })
