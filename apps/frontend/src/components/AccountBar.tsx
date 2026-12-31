@@ -29,9 +29,9 @@ export default function AccountBar({ me, onNameChange, onLogout }: AccountBarPro
 
   return (
     <div className="account-bar">
-      <span className="account-who" title={`Hypersnap identity · FID ${me.farcasterFid ?? '—'}`}>
+      <span className="account-who" title={me.telegramId ? `Telegram identity · id ${me.telegramId}` : `Hypersnap identity · FID ${me.farcasterFid ?? '—'}`}>
         <span className="account-dot" /> {me.username}
-        {me.farcasterFid ? ' · hypersnap' : ''}
+        {me.farcasterFid ? ' · hypersnap' : me.telegramId ? ' · telegram' : ''}
       </span>
 
       <div className="account-actions">

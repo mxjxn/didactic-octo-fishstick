@@ -18,6 +18,7 @@ export type AccountUser = {
   id: string
   username: string
   farcasterFid: number | null
+  telegramId: string | null
   numId: number
 }
 
@@ -112,8 +113,8 @@ export async function destroySession(token: string): Promise<void> {
   await prisma.session.deleteMany({ where: { tokenHash: sha256hex(token) } }).catch(() => {})
 }
 
-export function toAccountUser(u: { id: string; username: string; farcasterFid: number | null; numId: number | null }): AccountUser {
-  return { id: u.id, username: u.username, farcasterFid: u.farcasterFid, numId: u.numId ?? 0 }
+export function toAccountUser(u: { id: string; username: string; farcasterFid: number | null; telegramId: bigint | null; numId: number | null }): AccountUser {
+  return { id: u.id, username: u.username, farcasterFid: u.farcasterFid, telegramId: u.telegramId?.toString() ?? null, numId: u.numId ?? 0 }
 }
 
 // --- Tiny in-memory IP rate limiter (per-process; fine pre-launch) ---

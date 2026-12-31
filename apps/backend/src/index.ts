@@ -5,6 +5,7 @@ import path from 'path'
 import gameRoutes from './routes/games'
 import authRoutes from './routes/auth'
 import hypersnapRoutes from './routes/hypersnap'
+import serviceRoutes from './routes/service'
 
 dotenv.config()
 
@@ -18,6 +19,7 @@ app.use(express.json())
 app.use('/api/auth', authRoutes)
 app.use('/api/games', gameRoutes)
 app.use('/api/hypersnap', hypersnapRoutes)
+app.use('/api/service', serviceRoutes)
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' })

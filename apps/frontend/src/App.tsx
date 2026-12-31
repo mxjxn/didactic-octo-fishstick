@@ -173,6 +173,40 @@ function App() {
 
   useEffect(() => {
     const load = async () => {
+      // Telegram mini app — initData sign-in. The WebApp object is injected by
+      // Telegram clients (telegram-web-app.js is the polyfill); initData is
+      // only non-empty inside Telegram and is HMAC-validated server-side, so
+      // this branch is the verified Telegram path. Must run BEFORE the
+      // Farcaster iframe check — Telegram webviews aren't iframes.
+      const tgWebApp = (window as unknown as {
+        Telegram?: { WebApp?: {
+          initData?: string
+          initDataUnsafe?: { start_param?: string }
+          ready?: () => void
+          expand?: () => void
+          themeParams?: Record<string, string>
+          colorScheme?: string
+        } }
+      }).Telegram?.WebApp
+      if (tgWebApp?.initData) {
+        try {
+          tgWebApp.ready?.()
+          tgWebApp.expand?.()
+          const bg = tgWebApp.themeParams?.bg_color
+          if (bg) {
+            document.body.style.backgroundColor = bg
+            document.body.style.colorScheme = tgWebApp.colorScheme === 'light' ? 'light' : 'dark'
+          }
+          const user = await authClient.telegram(tgWebApp.initData)
+          setMe(user)
+        } catch (err) {
+          const detail = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+          showToast(`Telegram sign-in failed: ${detail || 'invalid identity'}`)
+        }
+        setIsReady(true)
+        return
+      }
+
       const inMiniapp = window.parent !== window && typeof window.parent.postMessage === 'function'
 
       if (inMiniapp) {
@@ -236,8 +270,13 @@ function App() {
     if (!isReady || !me) return
     const params = new URLSearchParams(window.location.search)
     // Share links: /g/CODE path (primary), ?code= (legacy), ?game= (notifications)
+    // Telegram deep link: startapp=<code> surfaces as initDataUnsafe.start_param —
+    // same invite-preview rule: NEVER auto-join.
+    const tgStartParam = (window as unknown as {
+      Telegram?: { WebApp?: { initDataUnsafe?: { start_param?: string } } }
+    }).Telegram?.WebApp?.initDataUnsafe?.start_param
     const pathMatch = window.location.pathname.match(/^\/g\/([A-Za-z0-9]+)/)
-    const code = pathMatch?.[1] || params.get('code')
+    const code = pathMatch?.[1] || params.get('code') || tgStartParam
     const gameId = params.get('game')
     if (!code && !gameId) return
 

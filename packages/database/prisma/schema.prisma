@@ -12,7 +12,8 @@ datasource db {
 
 model User {
   id            String   @id @default(cuid())
-  farcasterFid  Int      @unique   // Hypersnap identity — every account is HS-keyed (no guests)
+  farcasterFid  Int?     @unique   // Hypersnap identity — nullable: Telegram accounts have none
+  telegramId    BigInt?  @unique   // Telegram identity (BigInt: TG ids exceed signed 32-bit)
   numId         Int?     @unique   // stable numeric player key for game-logic (never a real fid)
   username      String
   displayName   String?
@@ -43,6 +44,7 @@ model Game {
   turnExpiresAt   DateTime?
   turnTimerHours  Int       @default(24)
   mapId           String    @default("classic")
+  telegramChatId  BigInt?   // group chat this game was created from (/newgame in a TG group) — thin feed target
   turnNumber      Int       @default(0) // increments on endTurn; guards reset-turn snapshots
   hasFortified    Boolean   @default(false) // one fortify move per turn (chained rule)
   turnStartState  String?   // JSON snapshot of GameState at the start of the current turn (reset-turn/undo)
